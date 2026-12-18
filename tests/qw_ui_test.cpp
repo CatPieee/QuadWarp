@@ -129,6 +129,20 @@ static void batchPass(const char* sample) {
 }
 
 
+// Ctrl+Z walks back through corner edits.
+static void undoPass(const char* sample) {
+    std::string err;
+    QwUi ui;
+    ui.resize(1240, 840);
+    check(ui.loadFile(sample, err), "undo: sample loads");
+    check(ui.pointCount() == 4, "undo: detection gave four points");
+    ui.key(QW_KEY_R, false);
+    check(ui.pointCount() == 0, "undo: R cleared them");
+    check(ui.undo() && ui.pointCount() == 4, "undo brings the four points back");
+    while (ui.undo()) {}                       // run dry: must not crash
+    check(true, "undo can run dry without crashing");
+}
+
 // The magnifier sits in the corner, its grip drags it, and the spot is remembered.
 static void loupePass(const char* sample) {
     std::string err;
@@ -158,10 +172,17 @@ static void loupePass(const char* sample) {
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
-        const char* dir = std::getenv("TMPDIR");
-        static std::string scratch = std::string(dir ? dir : "/tmp") + "qw_ui_test_settings";
-        fs::create_directories(scratch);
-        setenv("QW_CONFIG_DIR", scratch.c_str(), 1);
+        std::error_code tec;
+        fs::path base = fs::temp_directory_path(tec);
+        if (tec || base.empty()) base = ".";
+        const fs::path scratch = base / "qw_ui_test_settings";
+        fs::create_directories(scratch, tec);
+        const std::string cfg = scratch.string();
+#ifdef _WIN32
+        _putenv_s("QW_CONFIG_DIR", cfg.c_str());
+#else
+        setenv("QW_CONFIG_DIR", cfg.c_str(), 1);
+#endif
     }
     if (argc < 2) {
         printf("usage: qw_ui_test <sample image>\n");
@@ -182,6 +203,7 @@ int main(int argc, char** argv) {
     batchPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
+    undoPass(argv[1]);
     loupePass(argv[1]);
     return gFails == 0 ? 0 : 1;
 }

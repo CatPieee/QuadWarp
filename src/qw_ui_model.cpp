@@ -298,8 +298,25 @@ void QwUi::newTask() {
     setStatus(T("New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard"));
 }
 
+void QwUi::pushUndo() {
+    _undo.push_back(_pts);
+    if (_undo.size() > 64) _undo.erase(_undo.begin());
+}
+
+bool QwUi::undo() {
+    if (_undo.empty()) { setStatus(T("Nothing to undo")); return false; }
+    _pts = _undo.back();
+    _undo.pop_back();
+    _sel = -1;
+    pointsChanged();
+    setStatus(T("Undone"));
+    _dirty = true;
+    return true;
+}
+
 void QwUi::detect() {
     if (!_src.ok()) { setStatus(T("Load an image first, then detect")); return; }
+    pushUndo();
     float q[8], score = 0;
     if (!detectQuad(_src, q, score, 1000)) {
         _pts.clear();
@@ -569,6 +586,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
     }
     int idx = hitPoint(x, y);
     if (idx >= 0) {
+        pushUndo();                    // one snapshot per drag, not per move
         _sel = idx;
         _drag = idx;
         _dragX = x;
@@ -588,6 +606,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
 }
 
 void QwUi::addPoint(float sx, float sy) {
+    pushUndo();
     QwPt p;
     screenToImg(sx, sy, p.x, p.y);
     clampPoint(p);
@@ -892,7 +911,7 @@ void QwUi::key(int code, bool shift) {
                 pointsChanged();
             }
             break;
-        case QW_KEY_R: _pts.clear(); pointsChanged(); break;
+        case QW_KEY_R: pushUndo(); _pts.clear(); pointsChanged(); break;
         case QW_KEY_F:
             _zoom = 1.f;
             _panX = _panY = 0;
@@ -903,6 +922,7 @@ void QwUi::key(int code, bool shift) {
         case QW_KEY_O: _req = QW_REQ_OPEN; break;
         case QW_KEY_V: _req = QW_REQ_PASTE; break;
         case QW_KEY_I: detect(); break;
+        case QW_KEY_Z: undo(); break;
         case QW_KEY_LEFT:  nudgePoint(-1, 0, shift ? 10 : 1); break;
         case QW_KEY_RIGHT: nudgePoint(+1, 0, shift ? 10 : 1); break;
         case QW_KEY_UP:    nudgePoint(0, -1, shift ? 10 : 1); break;
@@ -915,6 +935,7 @@ void QwUi::key(int code, bool shift) {
 // half pixel before Enter gets set.
 bool QwUi::nudgePoint(int dx, int dy, int step) {
     if (_sel < 0 || _sel >= (int)_pts.size() || !_src.ok()) return false;
+    pushUndo();
     QwPt p = _pts[_sel];
     p.x += (float)dx * step;
     p.y += (float)dy * step;

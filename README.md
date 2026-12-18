@@ -97,9 +97,9 @@ While a corner is selected, or the pointer rests on the photo, a magnifier in th
 of the canvas shows the pixels under it at about 8×, which is how you land a corner on the exact
 line without guessing.
 
-It is also a handle: drag it anywhere on the canvas so it stops covering the corner you are
-working on, and double-click it to send it back to the corner. The position is remembered
-between launches. (macOS only so far — the Windows and Linux windows have no magnifier yet.)
+It is also a handle: drag it by its grip corner (the three dots) anywhere on the canvas so it
+stops covering the corner you are working on, and double-click it to send it back to the
+bottom-right. The position is remembered between launches, on all three platforms.
 
 ## Formats
 
@@ -159,7 +159,22 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 2. Click the four corners — order does not matter, the app figures out which one is top-left
 3. Hit `Return` to warp; the result window saves it as `<original-name>_rectified.png` (in Chinese UI: `<原图名>_校正.png`)
 
-`Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, right-drag pans, wheel zooms.
+`Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, arrow keys nudge the selected corner by one pixel (ten with `Shift`), right-drag pans, wheel zooms.
+
+The result window also has **Copy image**: the warped picture goes straight to the clipboard,
+ready to paste into a chat or a document.
+
+Everything the app remembers lives in one small text file — theme, language, output ratio,
+last folder and the magnifier spot:
+
+| | |
+|---|---|
+| macOS | `~/Library/Application Support/QuadWarp/settings.conf` |
+| Windows | `%APPDATA%\QuadWarp\settings.conf` |
+| Linux | `$XDG_CONFIG_HOME/quadwarp/settings.conf` |
+
+Command line: `quadwarp --help` lists the options (`--lang`, `--theme`, `--detect`),
+`quadwarp --version` prints the version.
 
 Full manual: [`docs/manual.md`](docs/manual.md).
 

@@ -131,6 +131,7 @@ static NSTextField* mkNumberField(id target) {
 - (void)fit;
 - (void)setQuad:(const float[8])q;
 - (void)clearPoints;
+- (void)undoLast;
 - (BOOL)hasImage;
 - (NSInteger)pointCount;
 - (const Img*)imagePtr;
@@ -159,12 +160,14 @@ static NSTextField* mkNumberField(id target) {
     NSPoint _loupeOrg;      // top-left of the magnifier, in view points
     BOOL _loupePlaced;      // NO until it is dragged for the first time
     NSPoint _loupeGrab;     // where inside the box the drag started
+    NSMutableArray<NSArray<NSValue*>*>* _undo;   // corner sets, for Cmd+Z
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         _pts = [NSMutableArray array];
+        _undo = [NSMutableArray array];
         _sel = -1;
         _scale = 1;
         _drag = 0;
@@ -214,7 +217,22 @@ static NSTextField* mkNumberField(id target) {
     _oy = (ah - ih * _scale) / 2;
     self.needsDisplay = YES;
 }
+- (void)pushUndo {
+    [_undo addObject:[_pts copy]];
+    if (_undo.count > 64) [_undo removeObjectAtIndex:0];
+}
+- (void)undoLast {
+    if (_undo.count == 0) { if (self.onHint) self.onHint(TL("Nothing to undo")); return; }
+    NSArray<NSValue*>* back = _undo.lastObject;
+    [_undo removeLastObject];
+    _pts = [back mutableCopy];
+    _sel = -1;
+    if (self.onPtsChanged) self.onPtsChanged();
+    self.needsDisplay = YES;
+    if (self.onHint) self.onHint(TL("Undone"));
+}
 - (void)setQuad:(const float[8])q {
+    [self pushUndo];
     [_pts removeAllObjects];
     for (int i = 0; i < 4; i++)
         [_pts addObject:[NSValue valueWithPoint:NSMakePoint(q[i * 2], q[i * 2 + 1])]];
@@ -223,6 +241,7 @@ static NSTextField* mkNumberField(id target) {
     self.needsDisplay = YES;
 }
 - (void)clearPoints {
+    [self pushUndo];
     [_pts removeAllObjects];
     _sel = -1;
     if (self.onPtsChanged) self.onPtsChanged();
@@ -399,6 +418,7 @@ static NSTextField* mkNumberField(id target) {
     CGFloat step = (e.modifierFlags & NSEventModifierFlagShift) ? 10 : 1;
     if (code == 123 || code == 124 || code == 125 || code == 126) {
         if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
+            [self pushUndo];
             NSPoint p = _pts[_sel].pointValue;
             if (code == 123) p.x -= step;
             else if (code == 124) p.x += step;
@@ -414,6 +434,7 @@ static NSTextField* mkNumberField(id target) {
     }
     if (code == 51 || code == 117) {          // Delete / forward delete
         if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
+            [self pushUndo];
             [_pts removeObjectAtIndex:_sel];
             _sel = -1;
             if (self.onPtsChanged) self.onPtsChanged();
@@ -1197,6 +1218,9 @@ static const int kRatioCount = 11;
     NSMenuItem* editItem = [NSMenuItem new];
     [mainMenu addItem:editItem];
     NSMenu* editMenu = [[NSMenu alloc] initWithTitle:TL("Edit")];
+    mi = [editMenu addItemWithTitle:TL("Undo") action:@selector(doUndo:) keyEquivalent:@"z"];
+    mi.target = self;
+    [editMenu addItem:[NSMenuItem separatorItem]];
     mi = [editMenu addItemWithTitle:TL("Paste from Clipboard") action:@selector(doPaste:) keyEquivalent:@"v"];
     mi.target = self;
     editItem.submenu = editMenu;
@@ -1658,6 +1682,7 @@ static BOOL systemPrefersDark(void) {
     [self setStatus:forward ? TL("This is the last image") : TL("This is the first image")];
 }
 
+- (void)doUndo:(id)sender { [_canvas undoLast]; }
 - (void)doNextImage:(id)sender { [self stepImage:YES]; }
 - (void)doPrevImage:(id)sender { [self stepImage:NO]; }
 

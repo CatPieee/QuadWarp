@@ -178,8 +178,18 @@ file, the current one is highlighted, and saved ones get a tick.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
   "All in folder" button.
 
-## Magnifier (macOS)
+## Magnifier
 
 The box in the bottom-right of the canvas enlarges the pixels under a selected corner or under
-the pointer. Grab it with the mouse and drag it anywhere so it does not hide the corner you are
-working on; double-click it to put it back. The position survives restarts.
+the pointer. Grab it by its grip corner -- the three dots -- and drag it anywhere so it does not
+hide the corner you are working on; double-click it to put it back. The position survives
+restarts on macOS, Windows and Linux alike.
+
+## Settings and command line
+
+Theme, language, output ratio, last folder and the magnifier spot are kept in a single
+`key=value` file: `~/Library/Application Support/QuadWarp/settings.conf` on macOS,
+`%APPDATA%\QuadWarp\settings.conf` on Windows, `$XDG_CONFIG_HOME/quadwarp/settings.conf` on
+Linux. Delete it to start from defaults; `QW_CONFIG_DIR` points the app at another folder.
+
+`quadwarp --help`, `--version`, `--lang en|zh`, `--theme auto|light|dark`, `--detect <image>`.

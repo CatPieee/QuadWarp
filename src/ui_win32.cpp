@@ -482,6 +482,7 @@ int mapKey(WPARAM vk) {
         case 'O': return QW_KEY_O;
         case 'V': return QW_KEY_V;
         case 'I': return QW_KEY_I;
+        case 'Z': return QW_KEY_Z;
         case VK_LEFT: return QW_KEY_LEFT;
         case VK_RIGHT: return QW_KEY_RIGHT;
         case VK_UP: return QW_KEY_UP;

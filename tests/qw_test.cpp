@@ -9,6 +9,8 @@
 #include <string>
 #include <filesystem>
 
+namespace fs = std::filesystem;
+
 static void drawLine(Img& im, float x0, float y0, float x1, float y1,
                      unsigned char r, unsigned char g, unsigned char b, int thick) {
     float dx = x1 - x0, dy = y1 - y0;
@@ -67,10 +69,17 @@ static Img makeTestImage() {
 int main(int argc, char** argv) {
     // never write into the real settings of the machine running the tests
     {
-        const char* dir = std::getenv("TMPDIR");
-        static std::string scratch = std::string(dir ? dir : "/tmp") + "qw_test_settings";
-        std::filesystem::create_directories(scratch);
-        setenv("QW_CONFIG_DIR", scratch.c_str(), 1);
+        std::error_code tec;
+        fs::path base = fs::temp_directory_path(tec);
+        if (tec || base.empty()) base = ".";
+        const fs::path scratch = base / "qw_test_settings";
+        fs::create_directories(scratch, tec);
+        const std::string cfg = scratch.string();
+#ifdef _WIN32
+        _putenv_s("QW_CONFIG_DIR", cfg.c_str());
+#else
+        setenv("QW_CONFIG_DIR", cfg.c_str(), 1);
+#endif
     }
     // portable temp directory
     std::error_code ec;

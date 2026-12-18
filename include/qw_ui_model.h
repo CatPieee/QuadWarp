@@ -43,7 +43,7 @@ enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
     QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I,
-    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN
+    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z
 };
 
 // ---- requests the back end has to serve ----
@@ -122,6 +122,8 @@ public:
     // Recompute the control rectangles (needed after a label changes width).
     void layout();
 
+    void pushUndo();          // snapshot the corners before they change
+    bool undo();              // Ctrl+Z: back to the previous set of corners
     bool nudgePoint(int dx, int dy, int step = 1);   // arrow keys, 1 px (x10 with Shift)
     QwRect loupeRect();      // where the magnifier currently sits (tests and front ends)
     bool loupeVisible() const;
@@ -177,6 +179,7 @@ private:
     float _dragX = 0, _dragY = 0;
 
     float _zoom = 1.0f, _panX = 0, _panY = 0;
+    std::vector<std::vector<QwPt>> _undo;
 
     QwRect _rOpen, _rPaste, _rNew, _rDetect, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
     QwRect _rCanvas, _rPanel;

@@ -159,6 +159,30 @@ Img loadImageFile(const char* path) {
     return applyOrientation(im, exifOrientation(buf.data(), buf.size()));
 }
 
+Img loadImageThumb(const char* path, int maxSide) {
+    // stb decodes at full size, so the saving here is that the big buffer is dropped at
+    // once and only a small one is kept; a 40 MP JPEG still costs ~100 ms per file
+    Img full = loadImageFile(path);
+    if (!full.ok()) return Img();
+    const int side = maxSide > 0 ? maxSide : 64;
+    const int longEdge = std::max(full.w, full.h);
+    float scale = (float)side / (float)longEdge;
+    if (scale >= 1.f) return full;
+    const int w = std::max(1, (int)lroundf(full.w * scale));
+    const int h = std::max(1, (int)lroundf(full.h * scale));
+    Img small = resizeArea(full, w, h);       // area average: no aliasing on text
+    if (small.c == 3) return small;
+    Img rgb(small.w, small.h, 3);
+    for (int i = 0; i < small.w * small.h; i++) {
+        const int a = small.c == 4 ? small.px[(size_t)i * 4 + 3] : 255;
+        for (int k = 0; k < 3; k++) {
+            const int v = small.c == 4 ? small.px[(size_t)i * 4 + k] : small.px[(size_t)i];
+            rgb.px[(size_t)i * 3 + k] = (unsigned char)((v * a + 255 * (255 - a)) / 255);
+        }
+    }
+    return rgb;
+}
+
 // What stb can decode and encode here. Anything else falls back to PNG on save.
 bool qwFormatCanRead(int fmt) {
     switch (fmt) {

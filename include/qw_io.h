@@ -45,6 +45,9 @@ bool qwFormatCanWrite(int fmt);
 int qwSaveFormatFor(const char* sourcePath);
 
 Img loadImageFile(const char* path);
+// A small copy for lists and thumbnails: at most maxSide pixels on the long edge, RGB.
+// Grayscale files come back as 3 channels, because a list wants colour.
+Img loadImageThumb(const char* path, int maxSide);
 // Format comes from the extension of `path`; quality only matters for lossy formats.
 bool saveImageFile(const Img& img, const char* path, int quality = 95);
 

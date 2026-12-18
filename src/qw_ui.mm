@@ -858,6 +858,61 @@ static const CGFloat kLoupeMargin = 14;
 
 // ---------------------------------------------------------------- main window
 
+// ---------------------------------------------------------------- batch list cells
+
+// Selected row: a soft rounded block with an accent bar, instead of the system blue.
+@interface QWFileRow : NSTableRowView
+@end
+
+@implementation QWFileRow
+- (void)drawSelectionInRect:(NSRect)dirty {
+    NSRect r = NSInsetRect(self.bounds, 4, 2);
+    NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5];
+    // a light wash on dark windows, a darker wash on light ones: one rule, both themes
+    const uint32_t bg = qwColors().appBg;
+    const BOOL darkBg = ((bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF)) < 3 * 128;
+    [(darkBg ? [NSColor colorWithWhite:1 alpha:0.10]
+             : [NSColor colorWithWhite:0 alpha:0.06]) setFill];
+    [p fill];
+    [COL(qwColors().accent) setFill];
+    NSRect bar = NSMakeRect(r.origin.x, r.origin.y + 4, 3, r.size.height - 8);
+    [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:1.5 yRadius:1.5] fill];
+}
+@end
+
+// "3 of 5 done" as a bar: a thin track with the finished part filled in green.
+@interface QWListBar : NSView
+@property (nonatomic) CGFloat frac;
+@end
+
+@implementation QWListBar
+- (BOOL)isFlipped { return NO; }
+- (void)drawRect:(NSRect)dirty {
+    const NSRect b = self.bounds;
+    const CGFloat r = b.size.height / 2;
+    NSBezierPath* track = [NSBezierPath bezierPathWithRoundedRect:b xRadius:r yRadius:r];
+    [COL(qwColors().hair) setFill];
+    [track fill];
+    if (_frac <= 0) return;
+    NSRect f = b;
+    f.size.width = MAX(b.size.height, b.size.width * MIN(1.0, _frac));
+    NSBezierPath* fill = [NSBezierPath bezierPathWithRoundedRect:f xRadius:r yRadius:r];
+    [COL(qwColors().sideOk) setFill];
+    [fill fill];
+}
+@end
+
+// One row: 36 px thumbnail, file name, then either its place in the queue or a green tick.
+@interface QWFileCell : NSTableCellView
+@property (nonatomic, strong) NSImageView* thumb;
+@property (nonatomic, strong) NSTextField* name;
+@property (nonatomic, strong) NSTextField* sub;
+@property (nonatomic, strong) NSImageView* tick;
+@end
+
+@implementation QWFileCell
+@end
+
 @interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate,
                                    NSTableViewDataSource, NSTableViewDelegate>
 @end
@@ -895,6 +950,8 @@ static const CGFloat kLoupeMargin = 14;
     NSMutableArray<NSString*>* _files;
     NSMutableIndexSet* _doneIdx;
     NSTextField* _listHead;      // "3 of 5 done" above the batch list
+    QWListBar* _listBar;         // the same figure as a progress bar
+    NSMutableDictionary<NSString*, id>* _thumbs;   // path -> NSImage, NSNull while loading
     NSInteger _selIdx;
     BOOL _loadingRow;
 }
@@ -928,6 +985,7 @@ static const int kRatioCount = 11;
                options:NSKeyValueObservingOptionNew
                context:NULL];
     if (getenv("QW_TIMING")) fprintf(stderr, "launch to window %.0f ms\n", (nowSec() - gT0) * 1000);
+    if (getenv("QW_SHOT")) [self grabForTesting];
     [NSApp activateIgnoringOtherApps:YES];
     // opened from the command line or by dropping a file on the icon
     NSArray<NSString*>* args = NSProcessInfo.processInfo.arguments;
@@ -1328,7 +1386,7 @@ static const int kRatioCount = 11;
     _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     _rootView.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     _listPane.layer.backgroundColor = COL(qwColors().appBg).CGColor;
-    [_table reloadData];   // row colours come from the palette
+    [self reloadList];     // row colours come from the palette
     [root addSubview:_toolbar];
 
     _btnOpen = mkButton(TL("Open"), self, @selector(doOpen:));
@@ -1382,17 +1440,21 @@ static const int kRatioCount = 11;
     _files = [NSMutableArray array];
     _doneIdx = [NSMutableIndexSet indexSet];
     _selIdx = -1;
-    _listPane = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 26, 208, 770)];
+    _listPane = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 26, 236, 770)];
     _listPane.hasVerticalScroller = YES;
     _listPane.drawsBackground = NO;
     _listPane.borderType = NSNoBorder;
     _listPane.hidden = YES;
 
     _listHead = [NSTextField labelWithString:@""];
-    _listHead.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    _listHead.textColor = COL(qwColors().muted);
+    _listHead.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    _listHead.textColor = TEXT_ON(qwColors().appBg);
     _listHead.hidden = YES;
     [_rootView addSubview:_listHead];
+    _listBar = [[QWListBar alloc] initWithFrame:NSMakeRect(8, 0, 200, 3)];
+    _listBar.hidden = YES;
+    [_rootView addSubview:_listBar];
+    _thumbs = [NSMutableDictionary dictionary];
     _listPane.wantsLayer = YES;
     _listPane.drawsBackground = NO;
     _listPane.backgroundColor = [NSColor clearColor];
@@ -1401,12 +1463,14 @@ static const int kRatioCount = 11;
     [root addSubview:_listPane];
     _table = [[NSTableView alloc] initWithFrame:_listPane.bounds];
     NSTableColumn* tc = [[NSTableColumn alloc] initWithIdentifier:@"file"];
-    tc.width = 190;
+    tc.width = 218;
     [_table addTableColumn:tc];
     _table.headerView = nil;
-    _table.rowHeight = 22;
+    _table.rowHeight = 48;
+    _table.intercellSpacing = NSMakeSize(0, 0);
     _table.backgroundColor = [NSColor clearColor];
     _table.gridStyleMask = 0;
+    // Regular tells AppKit to draw a selection, which QWFileRow then replaces with ours
     _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
     _table.style = NSTableViewStylePlain;
     _table.allowsMultipleSelection = NO;
@@ -1470,7 +1534,7 @@ static BOOL systemPrefersDark(void) {
     _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     _rootView.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     _listPane.layer.backgroundColor = COL(qwColors().appBg).CGColor;
-    [_table reloadData];   // row colours come from the palette
+    [self reloadList];     // row colours come from the palette
     _panel.layer.backgroundColor = COL(qwColors().panelBg).CGColor;
     _status.textColor = COL(qwColors().muted);
     _prevCap.textColor = COL(qwColors().panelText);
@@ -1546,10 +1610,12 @@ static BOOL systemPrefersDark(void) {
     NSSize sz = _win.contentView.bounds.size;
     _toolbar.frame = NSMakeRect(0, sz.height - 44, sz.width, 44);
     CGFloat panelW = _panel.hidden ? 0 : 336;
-    CGFloat listW = _listPane.hidden ? 0 : 208;
+    CGFloat listW = _listPane.hidden ? 0 : 236;
     CGFloat listH = sz.height - 44 - 26;
-    _listPane.frame = NSMakeRect(0, 26, listW, listH - 20);
-    _listHead.frame = NSMakeRect(8, 26 + listH - 18, listW - 12, 16);
+    const CGFloat headH = 34;      // strip above the list: title and progress bar
+    _listPane.frame = NSMakeRect(0, 26, listW, listH - headH);
+    _listHead.frame = NSMakeRect(12, 26 + listH - headH + 12, listW - 24, 17);
+    _listBar.frame = NSMakeRect(12, 26 + listH - headH + 4, listW - 24, 3);
     _canvas.frame = NSMakeRect(listW, 26, sz.width - panelW - listW, sz.height - 44 - 26);
     _panel.frame = NSMakeRect(sz.width - panelW, 26, panelW, sz.height - 44 - 26);
     CGFloat panelH = sz.height - 44 - 26;
@@ -1615,25 +1681,107 @@ static BOOL systemPrefersDark(void) {
     return (NSInteger)_files.count;
 }
 
+- (NSTableRowView*)tableView:(NSTableView*)t rowViewForRow:(NSInteger)row {
+    return [[QWFileRow alloc] initWithFrame:NSMakeRect(0, 0, t.bounds.size.width, t.rowHeight)];
+}
+
+// Thumbnails are decoded off the main thread, at list size, and kept for the session:
+// a folder of fifty photos costs one small image each, not fifty full decodes.
+- (NSImage*)thumbnailFor:(NSString*)path {
+    id hit = _thumbs[path];
+    if (hit) return (hit == [NSNull null]) ? nil : (NSImage*)hit;
+    _thumbs[path] = [NSNull null];          // claimed: no second request for this file
+    NSString* key = [path copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        Img small = loadImageThumb(key.UTF8String, 96);
+        NSImage* out = nil;
+        if (small.ok()) {
+            // square, centre-cropped so the row never has to think about aspect ratios
+            const int side = std::min(small.w, small.h);
+            const int ox = (small.w - side) / 2, oy = (small.h - side) / 2;
+            Img sq(side, side, small.c);
+            for (int y = 0; y < side; y++)
+                memcpy(sq.row(y), small.row(y + oy) + (size_t)ox * small.c, (size_t)side * small.c);
+            Img show = resizeArea(sq, 88, 88);
+            CGImageRef cg = ImgToCGImage(show);
+            if (cg) {
+                out = [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(36, 36)];
+                CGImageRelease(cg);
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_thumbs[key] = out ?: (id)[NSNull null];
+            const NSUInteger row = [self->_files indexOfObject:key];
+            if (row != NSNotFound && row < (NSUInteger)self->_table.numberOfRows) {
+                [self->_table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:row]
+                                        columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+            }
+        });
+    });
+    return nil;
+}
+
 - (NSView*)tableView:(NSTableView*)t viewForTableColumn:(NSTableColumn*)c row:(NSInteger)row {
-    NSTableCellView* cell = [t makeViewWithIdentifier:@"file" owner:self];
+    QWFileCell* cell = [t makeViewWithIdentifier:@"file" owner:self];
     if (!cell) {
-        cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 190, 22)];
+        cell = [[QWFileCell alloc] initWithFrame:NSMakeRect(0, 0, 218, 48)];
         cell.identifier = @"file";
-        NSTextField* tf = [NSTextField labelWithString:@""];
-        tf.tag = 1;
-        tf.font = [NSFont systemFontOfSize:12];
-        tf.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        tf.frame = NSMakeRect(4, 2, 178, 18);
-        tf.autoresizingMask = NSViewWidthSizable;
-        [cell addSubview:tf];
+        cell.wantsLayer = YES;
+
+        NSImageView* thumb = [[NSImageView alloc] initWithFrame:NSMakeRect(8, 6, 36, 36)];
+        thumb.imageScaling = NSImageScaleProportionallyUpOrDown;
+        thumb.wantsLayer = YES;
+        thumb.layer.cornerRadius = 4;
+        thumb.layer.masksToBounds = YES;
+        thumb.layer.backgroundColor = COL(qwColors().hair).CGColor;
+        [cell addSubview:thumb];
+        cell.thumb = thumb;
+
+        NSTextField* name = [NSTextField labelWithString:@""];
+        name.tag = 1;
+        name.font = [NSFont systemFontOfSize:12.5];
+        name.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        name.frame = NSMakeRect(52, 24, 150, 16);
+        name.autoresizingMask = NSViewWidthSizable;
+        [cell addSubview:name];
+        cell.name = name;
+
+        NSTextField* sub = [NSTextField labelWithString:@""];
+        sub.tag = 2;
+        sub.font = [NSFont systemFontOfSize:10.5];
+        sub.lineBreakMode = NSLineBreakByTruncatingTail;
+        sub.frame = NSMakeRect(52, 8, 150, 14);
+        sub.autoresizingMask = NSViewWidthSizable;
+        [cell addSubview:sub];
+        cell.sub = sub;
+
+        NSImageView* tick = [[NSImageView alloc] initWithFrame:NSMakeRect(200, 16, 15, 15)];
+        tick.imageScaling = NSImageScaleProportionallyUpOrDown;
+        tick.image = [NSImage imageWithSystemSymbolName:@"checkmark.circle.fill"
+                              accessibilityDescription:nil];
+        tick.contentTintColor = COL(qwColors().sideOk);
+        [cell addSubview:tick];
+        cell.tick = tick;
     }
-    NSTextField* tf = (NSTextField*)[cell viewWithTag:1];
     const BOOL done = [_doneIdx containsIndex:(NSUInteger)row];
-    NSString* name = _files[(NSUInteger)row].lastPathComponent;
-    tf.stringValue = done ? [NSString stringWithFormat:@"✓ %@", name] : name;
-    // the list sits on the window background, not on the dark canvas
-    tf.textColor = done ? COL(qwColors().muted) : TEXT_ON(qwColors().appBg);
+    NSString* path = _files[(NSUInteger)row];
+    NSString* fname = path.lastPathComponent;
+    cell.name.stringValue = fname;
+    cell.name.textColor = done ? COL(qwColors().muted) : TEXT_ON(qwColors().appBg);
+    cell.sub.stringValue = done ? TL("done")
+                                : [NSString stringWithFormat:TL("%ld / %lu"),
+                                   (long)(row + 1), (unsigned long)_files.count];
+    cell.sub.textColor = done ? COL(qwColors().sideOk) : COL(qwColors().muted);
+    cell.thumb.image = [self thumbnailFor:path];
+    cell.toolTip = path;
+    cell.tick.hidden = !done;
+    const CGFloat w0 = cell.bounds.size.width;
+    cell.tick.frame = NSMakeRect(MAX(20.0, w0 - 26), 17, 15, 15);
+    cell.tick.contentTintColor = COL(qwColors().sideOk);
+    // the name column keeps its width when the pane is resized
+    const CGFloat w = cell.bounds.size.width;
+    cell.name.frame = NSMakeRect(52, 24, MAX(20.0, w - 64), 16);
+    cell.sub.frame = NSMakeRect(52, 8, MAX(20.0, w - 64), 14);
     return cell;
 }
 
@@ -1656,6 +1804,7 @@ static BOOL systemPrefersDark(void) {
     }
     [_files removeAllObjects];
     [_doneIdx removeAllIndexes];
+    [_thumbs removeAllObjects];       // a new batch, new thumbnails
     for (const std::string& f : out)
         [_files addObject:[NSString stringWithUTF8String:f.c_str()]];
     _listPane.hidden = (_files.count < 2);
@@ -1691,24 +1840,52 @@ static BOOL systemPrefersDark(void) {
     [self setStatus:forward ? TL("This is the last image") : TL("This is the first image")];
 }
 
+// Testing hook: write the window content to the PNG named by QW_SHOT after a moment,
+// so the drawing can be checked without a human at the keyboard. QW_SHOT_QUIT=1 exits.
+- (void)grabForTesting {
+    NSString* path = [NSString stringWithUTF8String:getenv("QW_SHOT")];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        NSView* v = self->_win.contentView;
+        NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+        [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+        NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        [png writeToFile:path atomically:YES];
+        if (getenv("QW_SHOT_QUIT")) [NSApp terminate:nil];
+    });
+}
+
 - (void)doUndo:(id)sender { [_canvas undoLast]; }
 - (void)doNextImage:(id)sender { [self stepImage:YES]; }
 - (void)doPrevImage:(id)sender { [self stepImage:NO]; }
 
 // "2 of 5 done" over the list, so the batch has a visible progress figure
+// A plain reloadData rebuilds every row view; the selected row must be re-applied or
+// the list silently loses its highlight (it is drawn by the row view, not by the table).
+- (void)reloadList {
+    [_table reloadData];
+    if (_selIdx >= 0 && _selIdx < (NSInteger)_files.count) {
+        [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_selIdx]
+             byExtendingSelection:NO];
+    }
+}
+
 - (void)refreshListHead {
-    if (_files.count < 2) { _listHead.hidden = YES; return; }
+    if (_files.count < 2) { _listHead.hidden = YES; _listBar.hidden = YES; return; }
     _listHead.hidden = NO;
+    _listBar.hidden = NO;
     _listHead.stringValue = [NSString stringWithFormat:TL("%lu of %lu done"),
                              (unsigned long)_doneIdx.count, (unsigned long)_files.count];
-    _listHead.textColor = COL(qwColors().muted);
+    _listHead.textColor = TEXT_ON(qwColors().appBg);
+    _listBar.frac = (CGFloat)_doneIdx.count / (CGFloat)MAX(1.0, (double)_files.count);
+    [_listBar setNeedsDisplay:YES];
 }
 
 // After a successful save: tick the row, then move on to the next one still to do
 - (void)batchAdvance {
     if (_files.count == 0 || _selIdx < 0) return;
     [_doneIdx addIndex:(NSUInteger)_selIdx];
-    [_table reloadData];
+    [self reloadList];
     [self refreshListHead];
     for (NSInteger i = _selIdx + 1; i < (NSInteger)_files.count; i++) {
         if (![_doneIdx containsIndex:(NSUInteger)i]) { [self loadIndex:i]; return; }

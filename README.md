@@ -75,7 +75,8 @@ The choice also changes the exported file name: English UI saves `<original-name
 ## Batch: many images, one pass
 
 Select several files at once — or a whole folder — and the app keeps them in a list down the
-left side, ticking each one off as it is saved and jumping straight to the next. Folders work
+left side, each row a thumbnail of the page itself, ticking each one off as it is saved and
+jumping straight to the next. Folders work
 everywhere folders make sense: in the open dialog (macOS and Windows open panels accept
 directories), in the Linux file picker (`All in folder`), and by dropping a folder on the
 window on any platform.
@@ -88,7 +89,10 @@ window on any platform.
 - In a batch the result is written next to its source as `<name>_rectified.<ext>` without a save
   dialog; with a single image you still pick the location
 - `⌘]` / `⌘[` (macOS) or `Ctrl+→` / `Ctrl+←` (Windows, Linux) step through the list by hand
-- Rows show a ✓ when done, and the count at the top of the list says how far along you are
+- Every row carries a square thumbnail, the file name, and either its place in the queue or a
+  green tick; the bar at the top of the list fills up as the batch gets done. Thumbnails are
+  decoded in the background, one file at a time, so a folder of a hundred photos still opens
+  at once — full size only when a page is actually loaded
 
 Dark mode, batch list:
 

@@ -127,6 +127,46 @@ Img loadImageFile(const char* path) {
     }
 }
 
+Img loadImageThumb(const char* path, int maxSide) {
+    @autoreleasepool {
+        NSString* p = [NSString stringWithUTF8String:path];
+        NSURL* url = [NSURL fileURLWithPath:p];
+        CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+        if (!src) return Img();
+        // ImageIO decodes straight to the small size: a 40 MP JPEG costs a few
+        // milliseconds here instead of a hundred
+        NSDictionary* opts = @{
+            (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+            (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+            (id)kCGImageSourceThumbnailMaxPixelSize : @(maxSide > 0 ? maxSide : 64)
+        };
+        CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+        CFRelease(src);
+        if (!cg) return Img();
+        Img out = ImgFromCGImage(cg);
+        CGImageRelease(cg);
+        if (out.c == 4) {          // lists want flat colour: composite alpha on white
+            Img flat(out.w, out.h, 3);
+            for (int i = 0; i < out.w * out.h; i++) {
+                const unsigned char* s = &out.px[(size_t)i * 4];
+                unsigned char* d = &flat.px[(size_t)i * 3];
+                const int a = s[3];
+                for (int k = 0; k < 3; k++) d[k] = (unsigned char)((s[k] * a + 255 * (255 - a)) / 255);
+            }
+            return flat;
+        }
+        if (out.c == 1) {
+            Img rgb(out.w, out.h, 3);
+            for (int i = 0; i < out.w * out.h; i++) {
+                const unsigned char v = out.px[(size_t)i];
+                for (int k = 0; k < 3; k++) rgb.px[(size_t)i * 3 + k] = v;
+            }
+            return rgb;
+        }
+        return out;
+    }
+}
+
 // Which format each kind of file is on this system. Both directions go through the same
 // table, and the write side is checked at run time: ImageIO only gained WebP writing in
 // macOS 14, so it must not be advertised on an older system.

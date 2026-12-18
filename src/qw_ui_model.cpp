@@ -183,10 +183,50 @@ bool QwUi::listDone(int i) const {
     return i >= 0 && i < (int)_listDone.size() && _listDone[i] != 0;
 }
 
+bool QwUi::listThumbReady(int i) const {
+    return i >= 0 && i < (int)_thumbs.size() && _thumbs[i].state == 1;
+}
+
+void QwUi::clearThumbs() {
+    _thumbs.assign(_list.size(), Thumb());
+}
+
+// Decode a few missing thumbnails per call, only for rows that are actually on screen.
+// The budget is by count rather than by time so a frame never stalls on a big JPEG.
+void QwUi::ensureThumbs() {
+    if (_thumbs.size() != _list.size()) _thumbs.assign(_list.size(), Thumb());
+    const float rowH = listRowH();
+    const float top = _rList.y + listHeadH();
+    const float viewH = std::max(rowH, _rList.h - listHeadH());
+    int made = 0;
+    for (int i = 0; i < (int)_list.size() && made < 2; i++) {
+        const float y = i * rowH - _listScroll;
+        if (y + rowH < 0 || y > viewH) continue;          // off screen
+        Thumb& t = _thumbs[i];
+        if (t.state != 0) continue;
+        Img small = loadImageThumb(_list[i].c_str(), 96);
+        if (small.ok()) {
+            // square, centre-cropped, so the list can draw it without thinking about
+            // aspect ratios; 88 px stands up on a retina screen
+            const int side = std::min(small.w, small.h);
+            const int ox = (small.w - side) / 2, oy = (small.h - side) / 2;
+            Img sq(side, side, small.c);
+            for (int y = 0; y < side; y++)
+                memcpy(sq.row(y), small.row(y + oy) + (size_t)ox * small.c,
+                       (size_t)side * small.c);
+            t.img = resizeArea(sq, 88, 88);
+            t.state = 1;
+        } else t.state = 2;
+        made++;
+    }
+    if (made) _dirty = true;
+}
+
 void QwUi::revealRow(int i) {
-    const float rowH = 26.f;
-    const float top = _rList.y + 34.f;
-    const float viewH = std::max(rowH, _rList.h - 34.f - 8.f);
+    const float rowH = listRowH();
+    const float head = listHeadH();
+    const float top = _rList.y + head;
+    const float viewH = std::max(rowH, _rList.h - head - 8.f);
     float y = i * rowH;
     if (y < _listScroll) _listScroll = y;
     if (y + rowH > _listScroll + viewH) _listScroll = y + rowH - viewH;
@@ -198,6 +238,7 @@ bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     if (paths.empty()) { err = T("No images in that selection"); return false; }
     _list = paths;
     _listDone.assign(paths.size(), 0);
+    clearThumbs();
     _listSel = -1;
     _listScroll = 0;
     layout();
@@ -428,6 +469,7 @@ void QwUi::refreshPreview() {
 
 void QwUi::tick() {
     if (_previewDirty && nowSec() >= _previewAt) refreshPreview();
+    if (sidebarVisible()) ensureThumbs();
 }
 
 // ---------------------------------------------------------------- export
@@ -506,6 +548,10 @@ void QwUi::mouseMove(float x, float y) {
         else if (_rLang.has(x, y)) hb = 8;
     }
     if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
+    {
+        const int row = listRowAt(x, y);
+        if (row != _hoverRow) { _hoverRow = row; _dirty = true; }
+    }
 
     // pointer over the canvas: feed the magnifier
     if (_src.ok() && _rCanvas.has(x, y) && _drag != -3) {
@@ -743,9 +789,9 @@ void QwUi::mouseUp(float x, float y) {
 
 int QwUi::listRowAt(float x, float y) const {
     if (!sidebarVisible() || !_rList.has(x, y)) return -1;
-    const float top = _rList.y + 34.f;
+    const float top = _rList.y + listHeadH();
     if (y < top) return -1;
-    const int row = (int)((y - top + _listScroll) / 26.f);
+    const int row = (int)((y - top + _listScroll) / listRowH());
     return (row >= 0 && row < (int)_list.size()) ? row : -1;
 }
 
@@ -834,50 +880,92 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
         QwCmd q; q.kind = QW_RECT; q.x = x; q.y = y; q.w = w; q.h = h; q.color = c;
         out.push_back(q);
     };
+    auto frame = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd q; q.kind = QW_FRAME; q.x = x; q.y = y; q.w = w; q.h = h; q.r = 1; q.color = c;
+        out.push_back(q);
+    };
     auto text = [&](float x, float y, const char* s, float size, uint32_t c, int align) {
         QwCmd q; q.kind = QW_TEXT; q.x = x; q.y = y; q.size = size; q.color = c;
         q.text = s; q.align = align; out.push_back(q);
     };
-    // cloned: rect() would do, but a thin outline reads as a panel edge on both themes
+
     rect(_rList.x, _rList.y, _rList.w, _rList.h, C().panelBg);
-    QwCmd line; line.kind = QW_RECT;
-    line.x = _rList.x + _rList.w - 1; line.y = _rList.y;
-    line.w = 1; line.h = _rList.h; line.color = C().panelEdge;
-    out.push_back(line);
+    QwCmd edge; edge.kind = QW_RECT;
+    edge.x = _rList.x + _rList.w - 1; edge.y = _rList.y;
+    edge.w = 1; edge.h = _rList.h; edge.color = C().panelEdge;
+    out.push_back(edge);
 
+    const int total = (int)_list.size();
     int doneCount = 0;
-    for (int i = 0; i < (int)_list.size(); i++) doneCount += listDone(i) ? 1 : 0;
-    char head[128];
-    snprintf(head, sizeof head, T("%d of %d done"), doneCount, (int)_list.size());
-    text(_rList.x + 12, _rList.y + 10, head, 11.5f, C().panelSub, 0);
+    for (int i = 0; i < total; i++) doneCount += listDone(i) ? 1 : 0;
 
-    const float top = _rList.y + 34.f;
-    const float rowH = 26.f;
+    // header: how far along the batch is, and a thin bar that shows the same thing
+    char head[128];
+    snprintf(head, sizeof head, T("%d of %d done"), doneCount, total);
+    text(_rList.x + 14, _rList.y + 12, head, 12.f, C().panelText, 0);
+    const float frac = total ? (float)doneCount / (float)total : 0.f;
+    const float barX = _rList.x + 14, barY = _rList.y + 32;
+    const float barW = std::max(10.f, _rList.w - 28);
+    rect(barX, barY, barW, 3, C().sideRowHover);
+    if (frac > 0) rect(barX, barY, std::max(3.f, barW * frac), 3, C().sideOk);
+
+    const float rowH = listRowH();
+    const float headH = listHeadH();
+    const float top = _rList.y + headH;
     const float bottom = _rList.y + _rList.h - 6.f;
-    for (int i = 0; i < (int)_list.size(); i++) {
+    const float thumb = 40.f;
+
+    for (int i = 0; i < total; i++) {
         float y = top + i * rowH - _listScroll;
         if (y + rowH < top || y > bottom) continue;
         const bool cur = (i == _listSel);
-        if (cur) rect(_rList.x + 6, y, _rList.w - 12, rowH - 2, C().chooserRow);
-        char mark[8];
-        snprintf(mark, sizeof mark, "%d", i + 1);
-        text(_rList.x + 12, y + 6, mark, 11.f, cur ? C().ring : C().panelSub, 0);
+        const bool hot = (i == _hoverRow) && !cur;
+        const float rowX = _rList.x + 6;
+        const float rowW = _rList.w - 12;
+        if (cur || hot) rect(rowX, y + 2, rowW, rowH - 4, cur ? C().sideRowSel : C().sideRowHover);
+        if (cur) rect(rowX, y + 2, 3, rowH - 4, C().accent);   // which one the canvas holds
+
+        // thumbnail: the file itself, centre-cropped into a square
+        const float tx = rowX + 10, ty = y + (rowH - thumb) * 0.5f;
+        const Thumb& th = (i < (int)_thumbs.size()) ? _thumbs[i] : Thumb();
+        rect(tx, ty, thumb, thumb, C().sideThumbBg);
+        if (th.state == 1 && th.img.ok()) {
+            QwCmd im; im.kind = QW_IMAGE; im.img = &th.img;
+            im.x = tx + 1; im.y = ty + 1; im.w = thumb - 2; im.h = thumb - 2;
+            out.push_back(im);
+        } else if (th.state == 2) {
+            text(tx + thumb * 0.5f, ty + 12, "?", 14.f, C().panelSub, 1);
+        }
+        frame(tx, ty, thumb, thumb, cur ? C().accent : C().hair);
+
+        // name, and underneath it either "done" or its place in the queue
         std::string name = listName(i);
-        // keep the file name inside the column: shorten the middle of very long names
-        while (name.size() > 4 && textW(name.c_str(), 12) > _rList.w - 62) {
+        const float textX = tx + thumb + 10;
+        const float colW = _rList.x + _rList.w - 30 - textX;
+        while (name.size() > 4 && colW > 10 && textW(name.c_str(), 12.f) > colW) {
             const size_t cut = name.size() / 2;
             name = name.substr(0, cut - 1) + "..." + name.substr(cut + 1);
         }
-        text(_rList.x + 34, y + 5, name.c_str(), 12, cur ? C().ring : C().panelText, 0);
-        if (listDone(i)) text(_rList.x + _rList.w - 22, y + 5, "v", 12, C().accent, 0);
+        text(textX, y + 10, name.c_str(), 12.f, cur ? C().ring : C().panelText, 0);
+        char sub[64];
+        if (listDone(i)) snprintf(sub, sizeof sub, "%s", T("done"));
+        else snprintf(sub, sizeof sub, "%d / %d", i + 1, total);
+        text(textX, y + 30, sub, 10.5f, listDone(i) ? C().sideOk : C().panelSub, 0);
+        if (listDone(i)) {   // a tick at the right edge, in the same green
+            const float cx = _rList.x + _rList.w - 20, cy = y + rowH * 0.5f;
+            QwCmd d; d.kind = QW_DISC; d.x = cx; d.y = cy; d.r = 7; d.color = C().sideOk;
+            out.push_back(d);
+            text(cx, cy - 7, "v", 10.f, 0xFF10220F, 1);
+        }
     }
 }
 
 void QwUi::wheel(float dy, float x, float y) {
     if (sidebarVisible() && _rList.has(x, y)) {
-        const float viewH = std::max(26.f, _rList.h - 34.f - 8.f);
-        const float maxScroll = std::max(0.f, (float)_list.size() * 26.f - viewH);
-        _listScroll = clampf(_listScroll - dy * 40.f, 0.f, maxScroll);
+        const float rowH = listRowH();
+        const float viewH = std::max(rowH, _rList.h - listHeadH() - 8.f);
+        const float maxScroll = std::max(0.f, (float)_list.size() * rowH - viewH);
+        _listScroll = clampf(_listScroll - dy * 56.f, 0.f, maxScroll);
         _dirty = true;
         return;
     }

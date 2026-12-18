@@ -48,7 +48,8 @@ static void runPass(const char* sample, const char* label, const char* suffix) {
     check(ui.pointCount() == 0, "first click after activation places no point");
 
     // 3. four manual clicks
-    const float pts[4][2] = {{220, 240}, {700, 200}, {740, 700}, {180, 720}};
+    // clear of the batch list on the left (236 px wide) and of the toolbar on top
+    const float pts[4][2] = {{300, 240}, {700, 200}, {740, 700}, {280, 720}};
     for (auto& p : pts) {
         ui.mouseDown(p[0], p[1], false, false);
         ui.mouseUp(p[0], p[1]);
@@ -108,8 +109,11 @@ static void batchPass(const char* sample) {
     check(ui.listSel() == 0, "starts on the first image");
     check(ui.hasImage(), "first image is loaded");
     check(ui.sidebarVisible(), "sidebar shows for a batch");
+    for (int i = 0; i < 6; i++) ui.tick();       // rows come in a couple per tick
+    check(ui.listThumbReady(0), "the first row has a thumbnail");
 
-    const float pts[4][2] = {{220, 240}, {700, 200}, {740, 700}, {180, 720}};
+    // clear of the batch list on the left (236 px wide) and of the toolbar on top
+    const float pts[4][2] = {{300, 240}, {700, 200}, {740, 700}, {280, 720}};
     for (auto& p : pts) {
         ui.mouseDown(p[0], p[1], false, false);
         ui.mouseUp(p[0], p[1]);

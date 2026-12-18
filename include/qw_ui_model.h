@@ -86,12 +86,15 @@ public:
     int listCount() const { return (int)_list.size(); }
     std::string listName(int i) const;
     bool listDone(int i) const;
+    bool listThumbReady(int i) const;    // thumbnail decoded, tests and front ends
     int listSel() const { return _listSel; }
     bool selectIndex(int i, std::string& err);
     bool selectNext(std::string& err);
     bool selectPrev(std::string& err);
     bool sidebarVisible() const { return _list.size() > 1; }
-    float sidebarWidth() const { return sidebarVisible() ? 208.f : 0.f; }
+    float sidebarWidth() const { return sidebarVisible() ? 236.f : 0.f; }
+    float listRowH() const { return 56.f; }        // one row: thumbnail, name, state
+    float listHeadH() const { return 52.f; }       // title + progress bar
 
     // -- events
     void mouseMove(float x, float y);
@@ -153,6 +156,8 @@ private:
     int listRowAt(float x, float y) const;
     void revealRow(int i);
     void advanceAfterSave();
+    void ensureThumbs();      // decode at most a few missing thumbnails per tick
+    void clearThumbs();
 
     Img _src;              // source image
     Img _prevSrc;          // downscaled source for the preview
@@ -169,6 +174,9 @@ private:
 
     std::vector<std::string> _list;   // batch: files to work through, in list order
     std::vector<char> _listDone;
+    struct Thumb { Img img; int state = 0; };   // 0 not tried, 1 ready, 2 unreadable
+    std::vector<Thumb> _thumbs;
+    int _hoverRow = -1;
     int _listSel = -1;
     float _listScroll = 0;
     QwRect _rList;

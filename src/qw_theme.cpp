@@ -26,6 +26,10 @@ const QwColors kLight = {
     /*chooserBg  */ 0xFFF2F2F4,
     /*chooserRow */ 0xFFDDE7F5,
     /*chooserText*/ 0xFF1D1D1F,
+    /*sideRowHover*/ 0xFF2E2E33,
+    /*sideRowSel */ 0xFF3D3D45,
+    /*sideThumbBg*/ 0xFF3A3A40,
+    /*sideOk     */ 0xFF34C759,
 };
 
 const QwColors kDark = {
@@ -50,6 +54,10 @@ const QwColors kDark = {
     /*chooserBg  */ 0xFF1E1E20,
     /*chooserRow */ 0xFF2F4462,
     /*chooserText*/ 0xFFECECEE,
+    /*sideRowHover*/ 0xFF232327,
+    /*sideRowSel */ 0xFF33333B,
+    /*sideThumbBg*/ 0xFF2A2A2F,
+    /*sideOk     */ 0xFF30D158,
 };
 
 int gMode = QW_THEME_AUTO;

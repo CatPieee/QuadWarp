@@ -41,6 +41,10 @@ struct QwColors {
     uint32_t chooserBg;    // built-in file picker background
     uint32_t chooserRow;   // built-in file picker selected row
     uint32_t chooserText;  // built-in file picker text
+    uint32_t sideRowHover; // batch list row under the cursor
+    uint32_t sideRowSel;   // batch list row being edited
+    uint32_t sideThumbBg;  // placeholder behind a thumbnail that is still loading
+    uint32_t sideOk;       // "done" tick in the batch list
 };
 
 // Mode setters/getters. QW_THEME_AUTO resolves through the system hint below.

@@ -67,6 +67,12 @@ implementation and behaves the same (that implementation is no longer maintained
   corner error; it is the regression test for any change to detection
 - UI: same toolbar layout, same shortcuts, same export naming
 
+Batch list: thumbnail, name and state per row, on all three platforms. The macOS list is a
+native `NSTableView` with a custom cell and row view; Windows and Linux draw the same layout
+through `QwUi::drawSidebar`. Thumbnails come from `loadImageThumb` — ImageIO decodes straight
+to the small size on macOS, stb decodes and then area-averages elsewhere — and are produced
+two per tick, only for rows on screen, and cached for the session.
+
 ## Shortcuts
 
 | Action | Shortcut |
@@ -121,6 +127,7 @@ QW_SELFTEST=1 QW_SELFTEST_SHOT=/tmp/sheet.png \
 | Environment variable | Effect |
 | --- | --- |
 | `QW_DEBUG=1` | Print each mask's candidates and scores during detection |
+| `QW_SHOT=<png>` | Write the window content to a PNG after launch (drawing checks without a screenshot permission); `QW_SHOT_QUIT=1` exits afterwards |
 | `QW_TIMING=1` | Print the launch timing |
 | `QW_SHOT=path.png` | Render the main window to a PNG, then exit |
 | `QW_SHOT_RESULT=path.png` | Also render the result window |

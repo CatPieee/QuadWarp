@@ -1,30 +1,30 @@
 #!/bin/bash
 # 四点校正 原生版 —— 一键编译成 .app
 set -e
-cd "$(dirname "$0")"
-SRC=$(pwd)
-ROOT=$(cd "$SRC/.." && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
 APP="$ROOT/四点校正-原生版.app"
 NAME="四点校正"
 VER="1.0"
 
 echo "== 编译（arm64 + x86_64 通用二进制）=="
-mkdir -p "$SRC/.obj"
+mkdir -p "$ROOT/.obj"
 clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -arch arm64 -arch x86_64 \
-    -o "$SRC/.obj/$NAME" \
-    "$SRC/qw_core.cpp" "$SRC/qw_io.mm" "$SRC/qw_ui.mm" \
+    -I "$ROOT/include" \
+    -o "$ROOT/.obj/$NAME" \
+    "$ROOT/src/qw_core.cpp" "$ROOT/src/qw_io.mm" "$ROOT/src/qw_ui.mm" \
     -framework Cocoa -framework ImageIO -framework CoreGraphics \
     -framework UniformTypeIdentifiers
 
 echo "== 组装 App =="
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$SRC/.obj/$NAME" "$APP/Contents/MacOS/$NAME"
+cp "$ROOT/.obj/$NAME" "$APP/Contents/MacOS/$NAME"
 
 # 图标
-if [ -f "$SRC/app.icns" ]; then
-    cp "$SRC/app.icns" "$APP/Contents/Resources/AppIcon.icns"
+if [ -f "$ROOT/resources/AppIcon.icns" ]; then
+    cp "$ROOT/resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -8,14 +8,14 @@
 
 <table>
 <tr>
-<td align="center"><img src="示例/原图-斜拍.jpg" width="420" alt="斜拍原图"><br><sub>原图</sub></td>
-<td align="center"><img src="示例/校正后.jpg" width="420" alt="校正结果"><br><sub>校正后</sub></td>
+<td align="center"><img src="examples/before.jpg" width="420" alt="斜拍原图"><br><sub>原图</sub></td>
+<td align="center"><img src="examples/after.jpg" width="420" alt="校正结果"><br><sub>校正后</sub></td>
 </tr>
 </table>
 
 界面长这样：四个点落在纸的四角，右侧是实时预览，状态栏报识别把握。
 
-<img src="示例/界面.png" width="760" alt="主界面">
+<img src="examples/screenshot.png" width="760" alt="主界面">
 
 ## 这是什么
 
@@ -43,7 +43,7 @@
 
 `⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
 
-详细说明见 [`使用说明.md`](使用说明.md)。
+详细说明见 [`docs/使用说明.md`](docs/使用说明.md)。
 
 ## 编译
 
@@ -52,7 +52,7 @@
 用 CMake（推荐）：
 
 ```bash
-cmake -S 源码-cpp -B build
+cmake -S . -B build
 cmake --build build -j
 open build/QuadWarp.app
 ```
@@ -67,24 +67,28 @@ ctest --test-dir build --output-on-failure
 或者用仓库里的一键脚本（产物是中文名的 `四点校正-原生版.app`，放在项目根目录）：
 
 ```bash
-bash 源码-cpp/build.sh
+bash scripts/build.sh
 ```
 
 ## 目录结构
 
 ```
-源码-cpp/qw_core.h/.cpp   算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
-源码-cpp/qw_io.h/.mm      图像读写：ImageIO 解码（HEIC/TIFF/WebP，按 EXIF 转正）、PNG/JPEG 编码
-源码-cpp/qw_ui.mm         AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
-源码-cpp/qw_test.mm       算法回归测试
-源码-cpp/CMakeLists.txt   CMake 构建（通用二进制、图标、Info.plist、ad-hoc 签名、ctest）
-源码-cpp/Info.plist.in    App 的 Info.plist 模板
-源码-cpp/build.sh         一键编译打包脚本（不装 CMake 也能用）
-源码-cpp/app.icns         图标
-示例/                     一张输入样张、它的校正结果、一张界面截图
+CMakeLists.txt           构建脚本：通用二进制、图标、Info.plist、ad-hoc 签名、ctest
+include/qw_core.h        算法接口
+include/qw_io.h          图像读写接口
+src/qw_core.cpp          算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
+src/qw_io.mm             图像读写：ImageIO 解码（HEIC/TIFF/WebP，按 EXIF 转正）、PNG/JPEG 编码
+src/qw_ui.mm             AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
+tests/qw_test.mm         算法回归测试
+resources/AppIcon.icns   图标
+resources/Info.plist.in  App 的 Info.plist 模板
+scripts/build.sh         一键编译打包脚本（不装 CMake 也能用）
+docs/使用说明.md          给用户看的用法说明
+docs/实现说明.md          架构、算法细节、测试与调试开关
+examples/                一张输入样张、它的校正结果、一张界面截图
 ```
 
-算法说明、实现细节、调试开关见 [`源码-cpp/README.md`](源码-cpp/README.md)。
+算法说明、实现细节、调试开关见 [`docs/实现说明.md`](docs/实现说明.md)。
 
 ## 智能识别怎么做的
 

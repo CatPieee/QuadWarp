@@ -116,6 +116,7 @@ public:
     int takeRequest();
     bool applyWarp(std::string& savedPath, std::string& err);
     const char* status() const { return _status.c_str(); }
+    std::string title() const;   // "page1.jpg — QuadWarp", or just "QuadWarp"
     int windowW() const { return _w; }
     int windowH() const { return _h; }
 

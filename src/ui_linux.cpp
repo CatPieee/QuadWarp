@@ -408,6 +408,7 @@ int main(int argc, char** argv) {
                     if (ev.xexpose.count == 0) {
                         std::vector<QwCmd> cmds;
                         ui.build(cmds);
+                        setTitle(g.dpy, g.win, ui.title().c_str());
                         render(g, cmds);
                         XPutImage(g.dpy, g.win, g.gc, g.xi, 0, 0, 0, 0, g.w, g.h);
                     }
@@ -421,6 +422,7 @@ int main(int argc, char** argv) {
                         ui.resize(nw, nh);
                         std::vector<QwCmd> cmds;
                         ui.build(cmds);
+                        setTitle(g.dpy, g.win, ui.title().c_str());
                         render(g, cmds);
                         XPutImage(g.dpy, g.win, g.gc, g.xi, 0, 0, 0, 0, g.w, g.h);
                     }

@@ -48,6 +48,18 @@ QwUi::QwUi() {
 
 // ---------------------------------------------------------------- basics
 
+// Window title: the file being worked on, the position in a batch, and the app name.
+std::string QwUi::title() const {
+    std::string name = _outBase;
+    if (name.empty()) return std::string("QuadWarp");
+    if (_list.size() > 1) {
+        char n[64];
+        snprintf(n, sizeof n, " (%d/%d)", _listSel + 1, (int)_list.size());
+        name += n;
+    }
+    return name + " — QuadWarp";
+}
+
 void QwUi::setStatus(std::string s) {
     _status = std::move(s);
     _dirty = true;

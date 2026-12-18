@@ -334,6 +334,7 @@ void paint(HWND hwnd) {
     GetClientRect(hwnd, &rc);
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) { EndPaint(hwnd, &ps); return; }
+    refreshTitleWin();
 
     HDC mem = CreateCompatibleDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
@@ -351,6 +352,12 @@ void paint(HWND hwnd) {
 }
 
 void requestRedraw() { if (gWnd) InvalidateRect(gWnd, nullptr, FALSE); }
+
+// The title follows the file being worked on, so the taskbar entry is meaningful.
+void refreshTitleWin() {
+    if (!gWnd || !gUi) return;
+    SetWindowTextW(gWnd, utf8ToWide(gUi->title().c_str()).c_str());
+}
 
 // T() returns UTF-8, the Win32 dialogs want wide characters
 std::wstring trw(const char* zh) { return utf8ToWide(T(zh)); }

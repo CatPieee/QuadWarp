@@ -136,6 +136,7 @@ static void undoPass(const char* sample) {
     ui.resize(1240, 840);
     check(ui.loadFile(sample, err), "undo: sample loads");
     check(ui.pointCount() == 4, "undo: detection gave four points");
+    check(ui.title().find("before") != std::string::npos, "the window title names the file");
     ui.key(QW_KEY_R, false);
     check(ui.pointCount() == 0, "undo: R cleared them");
     check(ui.undo() && ui.pointCount() == 4, "undo brings the four points back");

@@ -103,8 +103,10 @@ public:
     int windowW() const { return _w; }
     int windowH() const { return _h; }
 
-private:
+    // Recompute the control rectangles (needed after a label changes width).
     void layout();
+
+private:
     void fitParams(float& scale, float& ox, float& oy) const;
     void imgToScreen(float ix, float iy, float& sx, float& sy) const;
     void screenToImg(float sx, float sy, float& ix, float& iy) const;

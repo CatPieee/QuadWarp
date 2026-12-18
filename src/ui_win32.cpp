@@ -576,13 +576,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     {
         int argc = 0;
         LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &argc);
-        for (int i = 1; av && i + 1 < argc; ++i)
+        for (int i = 1; av && i + 1 < argc; ++i) {
             if (!wcscmp(av[i], L"--lang"))
                 qwSetLanguage(!_wcsnicmp(av[i + 1], L"en", 2) ? QW_LANG_EN : QW_LANG_ZH);
             if (!wcscmp(av[i], L"--theme"))
                 qwSetTheme(!_wcsnicmp(av[i + 1], L"dark", 4) ? QW_THEME_DARK
                            : !_wcsnicmp(av[i + 1], L"light", 5) ? QW_THEME_LIGHT
                                                                 : QW_THEME_AUTO);
+        }
         if (av) LocalFree(av);
     }
     std::wstring title = trw("QuadWarp");

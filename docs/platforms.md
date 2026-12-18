@@ -74,8 +74,8 @@ Options:
 
 | Option | Meaning |
 | --- | --- |
-| `--out <file>` | output path; default `<name>_校正.png` next to the input |
-| `--suffix <s>` | default `_校正` |
+| `--out <file>` | output path; default `<name>_rectified.png` next to the input |
+| `--suffix <s>` | default `_rectified` |
 | `--ratio a4p\|a4l\|a5p\|1:1\|16:9\|4:3\|3:2\|card` | lock the output aspect ratio |
 | `--width N`, `--height N` | explicit output size |
 | `--jpeg`, `--quality N` | write JPEG instead of PNG |

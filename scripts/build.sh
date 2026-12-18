@@ -1,5 +1,5 @@
 #!/bin/bash
-# 四点校正 原生版 —— 一键编译成 .app
+# QuadWarp -- one-shot build into a .app bundle
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -7,7 +7,7 @@ APP="$ROOT/QuadWarp.app"
 NAME="QuadWarp"
 VER="1.0.0"
 
-echo "== 编译（arm64 + x86_64 通用二进制）=="
+echo "== compiling (universal arm64 + x86_64) =="
 mkdir -p "$ROOT/.obj"
 clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -arch arm64 -arch x86_64 \
@@ -17,12 +17,12 @@ clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -framework Cocoa -framework ImageIO -framework CoreGraphics \
     -framework UniformTypeIdentifiers
 
-echo "== 组装 App =="
+echo "== assembling the bundle =="
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/.obj/$NAME" "$APP/Contents/MacOS/$NAME"
 
-# 图标
+# icon
 if [ -f "$ROOT/resources/AppIcon.icns" ]; then
     cp "$ROOT/resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
@@ -33,7 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>$NAME</string>
-  <key>CFBundleDisplayName</key><string>QuadWarp 四点校正</string>
+  <key>CFBundleDisplayName</key><string>QuadWarp</string>
   <key>CFBundleExecutable</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>com.ruiling.quadwarp.native</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -46,7 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
-      <key>CFBundleTypeName</key><string>图片</string>
+      <key>CFBundleTypeName</key><string>Image</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>LSItemContentTypes</key><array><string>public.image</string></array>
@@ -56,10 +56,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "== 签名 =="
+echo "== signing =="
 codesign --force --deep --sign - "$APP" 2>/dev/null || true
 xattr -cr "$APP" 2>/dev/null || true
 
-echo "完成：$APP"
+echo "done: $APP"
 du -sh "$APP"
 du -h "$APP/Contents/MacOS/$NAME"

@@ -1,8 +1,8 @@
-# 示例素材
+# Sample material
 
-- `before.jpg` —— 输入样张，2600×2000，一张斜放在窗棂桌面上的白纸。
-- `after.jpg` —— 上面这张跑完的结果，1787×2527，A4 竖版比例。由本程序生成（自动识别把握 92%）。
-- `screenshot-en.png` —— 英文界面截图：四个角点落在纸的四角，右侧实时预览，底部状态栏。
-- `screenshot.png` —— 中文界面截图，同一张图、同一版界面。
+- `before.jpg` — the input sample, 2600×2000: a white sheet lying at an angle on a fine wooden grid.
+- `after.jpg` — the result of running the app on it: 1787×2527, A4 portrait. Produced by this program (automatic detection, 92% confidence).
+- `screenshot-en.png` — English interface: four handles on the corners of the sheet, live preview on the right, status bar at the bottom.
+- `screenshot.png` — Chinese interface, same image, same version.
 
-想自己试：把 `before.jpg` 拖进窗口，程序会自动识别出四个点，按回车即可。
+To try it yourself: drop `before.jpg` onto the window, the four corners are detected automatically, then press Return.

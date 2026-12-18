@@ -1,4 +1,4 @@
-# 四点校正 QuadWarp · macOS
+# QuadWarp · 中文说明
 
 > 拍歪的照片，在四个角上点四下，直接拉成正的矩形。原生 macOS 小工具，整个 App 不到 1 MB。
 
@@ -10,9 +10,9 @@
 
 | 平台 | 文件 | 拿到之后 |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.0.0-macOS.dmg` | 双击挂载 → 把 **四点校正** 拖进「应用程序」→ 打开 |
-| Windows 10/11 | `quadwarp-windows-x64.zip` | 只有命令行版，用法见[平台说明](docs/跨平台与命令行.md) |
-| Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 只有命令行版，用法见[平台说明](docs/跨平台与命令行.md) |
+| **macOS 11+** | `QuadWarp-1.0.0-macOS.dmg` | 双击挂载 → 把 **QuadWarp** 拖进「应用程序」→ 打开 |
+| Windows 10/11 | `quadwarp-windows-x64.zip` | 解压双击 `QuadWarp.exe`，用法见[平台说明](docs/platforms.md) |
+| Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`，用法见[平台说明](docs/platforms.md) |
 
 ➡️ **[全部版本下载](../../releases/latest)**
 
@@ -60,7 +60,7 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 
 中英双语，随时用工具栏最右边的按钮（`EN` / `中文`）切换，不用重启。启动时按系统语言自动选择，也可以强制指定：`QuadWarp --lang zh` 或 `--lang en`。
 
-语言同时决定导出的文件名：中文界面是 `原图名_校正.png`，英文界面是 `原图名_rectified.png`。macOS 的 App 在程序坞里叫「四点校正」，可执行文件叫 `QuadWarp`。
+语言同时决定导出的文件名：中文界面是 `原图名_校正.png`，英文界面是 `原图名_rectified.png`。App、可执行文件和程序坞里的名字都叫 `QuadWarp`。
 
 英文界面长这样：
 
@@ -92,7 +92,7 @@ qwctl auto scan.jpg --ratio a4p        # 自动识别后校正
 qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 ```
 
-各平台的编译与用法见 [`docs/跨平台与命令行.md`](docs/跨平台与命令行.md)。
+各平台的编译与用法见 [`docs/platforms.md`](docs/platforms.md)。
 
 ## 用法
 
@@ -102,7 +102,7 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 `⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
 
-详细说明见 [`docs/使用说明.md`](docs/使用说明.md)。
+详细说明见 [`docs/manual.md`](docs/manual.md)。
 
 ## 编译
 
@@ -139,7 +139,7 @@ cmake -S . -B build && cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-或者用仓库里的一键脚本（产物是中文名的 `四点校正-原生版.app`，放在项目根目录）：
+或者用仓库里的一键脚本（产物是项目根目录的 `QuadWarp.app`）：
 
 ```bash
 bash scripts/build.sh
@@ -166,13 +166,13 @@ third_party/stb/           stb_image + stb_image_write，公有领域
 resources/AppIcon.icns     图标
 resources/Info.plist.in    App 的 Info.plist 模板
 scripts/build.sh           macOS 一键编译打包（不装 CMake 也能用）
-docs/使用说明.md            给用户看的用法说明
-docs/实现说明.md            架构、算法细节、测试与调试开关
-docs/跨平台与命令行.md       Windows / Linux 编译与命令行用法
+docs/manual.md              给用户看的用法说明
+docs/internals.md           架构、算法细节、测试与调试开关
+docs/platforms.md           Windows / Linux 编译与命令行用法
 examples/                  一张输入样张、它的校正结果、中英文界面截图
 ```
 
-算法说明、实现细节、调试开关见 [`docs/实现说明.md`](docs/实现说明.md)。
+算法说明、实现细节、调试开关见 [`docs/internals.md`](docs/internals.md)。
 
 ## 智能识别怎么做的
 

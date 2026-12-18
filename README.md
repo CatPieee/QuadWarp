@@ -10,7 +10,7 @@ No Git, no compiler, no terminal — just pick your file:
 
 | Platform | File | Then |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.0.0-macOS.dmg` | Double-click, drag **四点校正** into *Applications*, open it |
+| **macOS 11+** | `QuadWarp-1.0.0-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | Command line only — see [platforms](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Command line only — see [platforms](docs/platforms.md) |
 
@@ -60,7 +60,7 @@ No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa,
 
 English and Chinese, switchable at any time with the button at the right end of the toolbar (`EN` / `中文`) — no restart. The app starts in the language of your system; force one with `QuadWarp --lang en` or `--lang zh`.
 
-The choice also changes the exported file name: English UI saves `<original-name>_rectified.png`, Chinese UI saves `<原图名>_校正.png`. The macOS bundle is named 四点校正 ("four-point correction") in the Dock; the executable is `QuadWarp`.
+The choice also changes the exported file name: English UI saves `<original-name>_rectified.png`, Chinese UI saves `<原图名>_校正.png`. The bundle, the executable and the Dock entry are all called `QuadWarp`.
 
 ## Platforms
 
@@ -98,7 +98,7 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 `Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, right-drag pans, wheel zooms.
 
-Full manual (Chinese): [`docs/使用说明.md`](docs/使用说明.md).
+Full manual: [`docs/manual.md`](docs/manual.md).
 
 ## Build
 
@@ -173,13 +173,13 @@ include/qw_i18n.h           its interface
 scripts/build.sh            one-shot macOS build script (works without CMake)
 scripts/make_dmg.sh         build + package dist/QuadWarp-<ver>-macOS.dmg
 .github/workflows/          CI: build/test on three platforms; tag v* publishes releases
-docs/使用说明.md             user manual (Chinese)
-docs/实现说明.md             architecture, algorithm details, tests, debug switches (Chinese)
+docs/manual.md              user manual
+docs/internals.md           architecture, algorithm details, tests, debug switches
 docs/platforms.md           Windows / Linux build notes and CLI reference
 examples/                   a sample input, its output, UI screenshots (English + Chinese)
 ```
 
-Architecture notes and debug switches: [`docs/实现说明.md`](docs/实现说明.md).
+Architecture notes and debug switches: [`docs/internals.md`](docs/internals.md).
 
 ## How detection works
 

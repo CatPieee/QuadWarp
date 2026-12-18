@@ -1,0 +1,138 @@
+# QuadWarp manual
+
+A small local tool: open an image, click the four corners you want squared up, get a
+straight rectangle back.
+
+The current build is native C++ / Objective-C++ that only calls the frameworks the
+operating system already ships (Cocoa, ImageIO, CoreGraphics on macOS; Win32 + GDI on
+Windows; X11 + FreeType on Linux). No Python, no Qt, no OpenCV.
+
+- The whole app is about 1 MB (460 KB executable, universal arm64 + x86_64 on macOS)
+- Launch to window: about 0.4 s
+- 2600×2000 skewed photo to 1785×2524: about 60 ms
+- Detection on a 2600×2000 image: about 0.3 s
+
+Features: detection, live preview, output-ratio presets, full-resolution output,
+`<name>_rectified.png` naming, clipboard paste, one-key new task, English and Chinese UI.
+
+## Using it
+
+1. Open the app (macOS: double-click `QuadWarp.app`; Windows: `QuadWarp.exe`; Linux: `./QuadWarp`).
+2. Bring an image in, any of three ways: click **Open**, paste from the clipboard, or drop a file onto the window.
+3. Click the four corners in **any order** — the app works out which one is top left.
+4. When the preview on the right looks right, press **Return** (or click **Warp**). The result window appears; **Save…** writes PNG or JPG. The default name is `<original-name>_rectified.png` in the folder of the source image, so pressing Return again is enough.
+
+**Language**: the button at the right end of the toolbar switches between English and
+Chinese at any time. The app follows the system language on start; `--lang en` or
+`--lang zh` forces one. The UI language also sets the export suffix: English UI writes
+`_rectified`, Chinese UI writes `_校正`.
+
+## Detection
+
+When an image is opened or pasted (**Auto-detect on load** is on by default), the app
+looks for the quadrilateral that most looks like one sheet of paper or one screen, drops
+four points on it, and lets you drag them for fine-tuning. **Smart detect** (Cmd+I /
+Ctrl+I) runs it again at any time.
+
+Three steps:
+
+1. **Candidates** — five edge masks (two hysteresis-threshold pairs in the Canny spirit,
+   where a weak edge survives while it touches a strong one; a Gaussian-window adaptive
+   threshold; Otsu and its inverse). Each mask is hole-filled, its connected components
+   are taken, and each hull yields two quads: one by repeatedly dropping the dullest
+   vertex, one from the minimum-area rotated rectangle. The rectangle hugging the image
+   border is rejected — it always exists and means nothing.
+2. **Scoring** — four things: edge support along the four sides (0.45), area share
+   (0.25), how well the shape fills its bounding rectangle (0.17), and how close the
+   corners are to right angles (0.13).
+3. **Refinement** — for the winning quad, each side searches along its normal for the
+   strongest gradient (40 samples), the samples are fitted with a Huber-weighted line,
+   and four lines are intersected pairwise. This pulls corners back to 2–3 pixels even
+   when a shadow pushed them tens of pixels off.
+
+The status bar reports a confidence score:
+
+- above 90%: usually good to go as-is
+- 55–90%: normally right, glance at the preview
+- 40–55%: points are given but marked unsure, nudge them
+- below 40%: treated as "not found" (for example a picture full of scattered objects);
+  the points are cleared so you can click them yourself instead of being handed a wildly
+  wrong frame
+
+Measured: an ordinary skewed sheet lands within 2–3 pixels at 0.9 confidence; a handwritten
+card on a pale desk is around 0.5 and worth a look; a dark pile of overlapping documents
+drifts, which is what the fine-tuning is for.
+
+## Details worth knowing
+
+- **Four points mean a perspective transform (homography), not an affine one.** An affine
+  transform handles three points and keeps parallel lines parallel; squaring up a general
+  quadrilateral needs a projective transform.
+- **Automatic ordering** — the four points are re-sorted to top-left, top-right,
+  bottom-right, bottom-left, so clicking order does not matter.
+- **Output ratio** — four points alone cannot fix the true aspect ratio (that ambiguity is
+  built into projective geometry). The default is an estimate from the points; better to
+  pick a ratio: A4 portrait / A4 landscape / 1:1 / 16:9 / business card. With a ratio you
+  only set the width and the height follows. Pick **Custom** to type both.
+- **Output resolution** — resampled from the full-resolution original, never from the
+  on-screen preview.
+- **Supersampling before shrinking** — up to 4×4 source samples per output pixel, then
+  area-averaged down. Without it, printed halftones and fabric weave turn into shifting
+  speckle (that was the origin of the "noisy output" in the first version).
+- Preview is a low-resolution fast render; the export is full precision.
+- HEIC / TIFF / WebP are supported, and phone photos are turned upright by their EXIF
+  orientation.
+
+## Keyboard
+
+| Action | How |
+| --- | --- |
+| Open an image | Cmd+O (Ctrl+O), or drop a file on the window |
+| Paste from clipboard | Cmd+V (Ctrl+V; not on Linux) |
+| Smart detect | Cmd+I (Ctrl+I) |
+| New task (clear everything) | Cmd+N (Ctrl+N) |
+| Zoom | wheel / trackpad, around the cursor |
+| Pan | right-drag, or Option + left-drag |
+| Nudge a point | select it, then arrow keys (Shift = 10 px) |
+| Remove a point | right-click it, or select and press Delete |
+| Start over | R |
+| Fit to window | Cmd+F (Ctrl+F) |
+| Warp | Return |
+
+A loupe sits in the bottom-right corner, showing ±9 pixels around the cursor so corners
+are easy to hit.
+
+The first click after switching back from another window only brings the window forward;
+it does not add a corner. The second click places the point.
+
+## First launch
+
+The macOS build is signed ad-hoc (no paid Apple Developer account), so the first launch
+may say "cannot be opened because the developer cannot be verified". Right-click the app,
+choose **Open**, then **Open** again — once is enough. Windows may show SmartScreen: click
+**More info → Run anyway**.
+
+## Layout
+
+```
+CMakeLists.txt          build: app bundle, CLI, tests, ctest
+include/ src/           sources: algorithm core, image I/O, UI model, per-platform UI
+resources/              icon, Info.plist template
+scripts/build.sh        one-shot macOS build and packaging
+scripts/make_dmg.sh     package dist/QuadWarp-<version>-macOS.dmg
+docs/                   this manual, internals, platform notes
+examples/               sample input, its output, UI screenshots
+```
+
+## Changing it
+
+Edit the files under `src/`, then from the project root:
+
+```bash
+bash scripts/build.sh          # macOS, no CMake needed
+```
+
+A few seconds later you have a fresh `QuadWarp.app`. The algorithm lives in
+`qw_core.cpp`, the macOS window in `qw_ui.mm`, the shared UI logic in `qw_ui_model.cpp`.
+After changing the algorithm, run the regression test (see
+[`internals.md`](internals.md)).

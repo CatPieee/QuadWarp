@@ -1,7 +1,7 @@
 name: release
 
-# 打一个 v 开头的 tag（例如 v1.0.0）就自动编译三个平台并把成品挂到 Release 上，
-# 普通人点一下就能下载，不需要 Git、不需要编译。
+# Pushing a tag that starts with v (for example v1.0.0) builds all three platforms and
+# attaches the packages to a GitHub Release, so nobody needs Git or a compiler to get it.
 on:
   push:
     tags: ['v*']
@@ -25,20 +25,22 @@ jobs:
         with:
           name: QuadWarp ${{ github.ref_name }}
           body: |
-            ## 下载 / Downloads
+            ## Downloads
 
-            | 系统 | 文件 | 怎么用 |
+            | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | 双击挂载，把 QuadWarp 拖进「应用程序」 |
-            | Windows 10/11 | `quadwarp-windows-x64.zip` | 解压，双击 `QuadWarp.exe`，免安装 |
-            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`（需要 libX11 / freetype / fontconfig） |
+            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
+            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
-            在斜着拍的纸上点四个角，按回车，就得到一张正过来的矩形图。`qwctl` 是命令行版，可以批量和脚本调用。
+            Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
-            - macOS 版本没有做苹果公证，第一次打开如果提示「无法验证开发者」，请右键 → 打开。
-            - Windows 版本如果被 SmartScreen 拦住，点「更多信息 → 仍要运行」。
+            The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
 
-            包都是 CI 现编的，不是本地手动打包，和仓库里的源码一致。
+            - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
+            - Windows may show SmartScreen: More info, then Run anyway.
+
+            Every package is built by CI from the sources in this repository, not uploaded by hand.
 
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -74,20 +76,22 @@ jobs:
         with:
           name: QuadWarp ${{ github.ref_name }}
           body: |
-            ## 下载 / Downloads
+            ## Downloads
 
-            | 系统 | 文件 | 怎么用 |
+            | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | 双击挂载，把 QuadWarp 拖进「应用程序」 |
-            | Windows 10/11 | `quadwarp-windows-x64.zip` | 解压，双击 `QuadWarp.exe`，免安装 |
-            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`（需要 libX11 / freetype / fontconfig） |
+            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
+            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
-            在斜着拍的纸上点四个角，按回车，就得到一张正过来的矩形图。`qwctl` 是命令行版，可以批量和脚本调用。
+            Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
-            - macOS 版本没有做苹果公证，第一次打开如果提示「无法验证开发者」，请右键 → 打开。
-            - Windows 版本如果被 SmartScreen 拦住，点「更多信息 → 仍要运行」。
+            The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
 
-            包都是 CI 现编的，不是本地手动打包，和仓库里的源码一致。
+            - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
+            - Windows may show SmartScreen: More info, then Run anyway.
+
+            Every package is built by CI from the sources in this repository, not uploaded by hand.
 
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -122,20 +126,22 @@ jobs:
         with:
           name: QuadWarp ${{ github.ref_name }}
           body: |
-            ## 下载 / Downloads
+            ## Downloads
 
-            | 系统 | 文件 | 怎么用 |
+            | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | 双击挂载，把 QuadWarp 拖进「应用程序」 |
-            | Windows 10/11 | `quadwarp-windows-x64.zip` | 解压，双击 `QuadWarp.exe`，免安装 |
-            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`（需要 libX11 / freetype / fontconfig） |
+            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
+            | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
-            在斜着拍的纸上点四个角，按回车，就得到一张正过来的矩形图。`qwctl` 是命令行版，可以批量和脚本调用。
+            Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
-            - macOS 版本没有做苹果公证，第一次打开如果提示「无法验证开发者」，请右键 → 打开。
-            - Windows 版本如果被 SmartScreen 拦住，点「更多信息 → 仍要运行」。
+            The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
 
-            包都是 CI 现编的，不是本地手动打包，和仓库里的源码一致。
+            - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
+            - Windows may show SmartScreen: More info, then Run anyway.
+
+            Every package is built by CI from the sources in this repository, not uploaded by hand.
 
           generate_release_notes: true
           fail_on_unmatched_files: true

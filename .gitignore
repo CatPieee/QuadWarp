@@ -1,7 +1,7 @@
-# 注意：.github/ 必须提交。GitHub Actions 只运行仓库里的工作流文件，
-# 一旦被忽略，CI 和发版打包就全部失效。
+# Note: .github/ must stay tracked. GitHub Actions only runs workflows that are in the
+# repository; ignoring them silently kills CI and the release packaging.
 
-# ---- 构建产物 ----
+# ---- build output ----
 build/
 build-*/
 out/
@@ -45,7 +45,7 @@ x86/
 *.suo
 *.user
 
-# 编辑器 / IDE
+# editors / IDEs
 .vscode/
 .idea/
 *.swp
@@ -53,14 +53,14 @@ x86/
 .cache/
 compile_commands.json
 
-# ---- 运行产物 ----
-# QuadWarp 把结果写在原图旁边：原名_校正.png、原名_校正2.png……
+# ---- runtime output ----
+# QuadWarp writes results next to the source image: name_rectified.png, name_rectified2.png, ...
 *_校正*.png
 *_校正*.jpg
-# 命令行批量处理的默认输出目录
+# default output folder of the command line batch runs
 corrected/
 
-# ---- 临时文件 ----
+# ---- temporary files ----
 *.patch
 *.diff
 *.log

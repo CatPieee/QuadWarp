@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
-  <key>CFBundleDisplayName</key><string>四点校正</string>
+  <key>CFBundleDisplayName</key><string>QuadWarp</string>
   <key>CFBundleExecutable</key><string>@MACOSX_BUNDLE_EXECUTABLE_NAME@</string>
   <key>CFBundleIdentifier</key><string>@MACOSX_BUNDLE_GUI_IDENTIFIER@</string>
   <key>CFBundleIconFile</key><string>@MACOSX_BUNDLE_ICON_FILE@</string>
@@ -17,7 +17,7 @@
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
-      <key>CFBundleTypeName</key><string>图片</string>
+      <key>CFBundleTypeName</key><string>Image</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>LSItemContentTypes</key><array><string>public.image</string></array>

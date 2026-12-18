@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(QuadWarp VERSION 1.0.0 LANGUAGES CXX)
 
-# 界面按平台各用系统自带的 API，谁也不带第三方运行时：
+# Each platform uses the APIs its OS already ships; no third-party runtime anywhere:
 #   macOS   AppKit + ImageIO
 #   Windows Win32 + GDI
 #   Linux   X11 + FreeType + fontconfig
-# 布局与交互逻辑统一在 src/qw_ui_model.cpp，三个前端共用。
+# Layout and interaction live in src/qw_ui_model.cpp, shared by the three front ends.
 if(APPLE)
     enable_language(OBJCXX)
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -30,17 +30,17 @@ endif()
 option(QUADWARP_BUILD_GUI "Build the macOS GUI app (ignored on other platforms)" ON)
 option(QUADWARP_BUILD_TESTS "Build the algorithm regression test" ON)
 
-# 平台相关的图像读写实现：macOS 用 ImageIO，其它平台用 stb
+# Platform image I/O: ImageIO on macOS, bundled stb everywhere else
 if(APPLE)
     set(QW_IO_SRC src/qw_io.mm)
 else()
     set(QW_IO_SRC src/qw_io_portable.cpp)
 endif()
 
-# MSVC 下源码含中文字符串
+# MSVC: the sources carry non-ASCII strings (UI translations)
 set(QW_MSVC_FLAGS $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
-# ---- 命令行工具（所有平台）----
+# ---- command line tool (all platforms) ----
 add_executable(qwctl tools/qwctl.cpp src/qw_core.cpp ${QW_IO_SRC})
 target_include_directories(qwctl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(qwctl PRIVATE ${QW_MSVC_FLAGS})
@@ -55,7 +55,7 @@ if(APPLE)
         ${COREGRAPHICS_LIBRARY} ${UTI_LIBRARY})
 endif()
 
-# ---- macOS 图形界面 ----
+# ---- macOS GUI ----
 if(APPLE AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp MACOSX_BUNDLE
         src/qw_core.cpp
@@ -105,7 +105,7 @@ if(APPLE AND QUADWARP_BUILD_GUI)
     )
 endif()
 
-# ---- Windows 图形界面（Win32 + GDI，零第三方依赖）----
+# ---- Windows GUI (Win32 + GDI, no third-party dependencies) ----
 if(WIN32 AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp WIN32
         src/qw_core.cpp
@@ -123,7 +123,7 @@ if(WIN32 AND QUADWARP_BUILD_GUI)
     set_target_properties(QuadWarp PROPERTIES OUTPUT_NAME "QuadWarp")
 endif()
 
-# ---- Linux 图形界面（X11 + FreeType + fontconfig）----
+# ---- Linux GUI (X11 + FreeType + fontconfig) ----
 if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
@@ -148,14 +148,14 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
         target_link_directories(QuadWarp PRIVATE
             ${QW_X11_LIBRARY_DIRS} ${QW_FT_LIBRARY_DIRS} ${QW_FC_LIBRARY_DIRS})
     else()
-        message(STATUS "跳过 Linux 图形界面：缺少 libx11-dev / libfreetype-dev / libfontconfig-dev")
+        message(STATUS "skipping the Linux GUI: libx11-dev / libfreetype-dev / libfontconfig-dev not found")
     endif()
 endif()
 
-# ---- 算法回归测试 ----
+# ---- regression tests ----
 if(QUADWARP_BUILD_TESTS)
     add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp ${QW_IO_SRC})
-    # 界面模型的回归测试：不建窗口，只跑"点四下 -> 变正 -> 存盘"这条链
+    # UI model test: no window, just the click four corners -> warp -> save chain
     add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp ${QW_IO_SRC}
                  src/qw_i18n.cpp src/qw_ui_model.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

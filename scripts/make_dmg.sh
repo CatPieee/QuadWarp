@@ -1,5 +1,5 @@
 #!/bin/bash
-# 打包成 .dmg：双击挂载 → 把 App 拖进 Applications
+# Package a .dmg: double-click to mount, drag the app into Applications
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -11,13 +11,13 @@ DMG="$OUT_DIR/QuadWarp-$VER-macOS.dmg"
 
 bash "$HERE/build.sh"
 
-echo "== 组装磁盘映像 =="
+echo "== assembling the disk image =="
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/$APP_NAME.app"
 ln -s /Applications "$STAGE/Applications"
 
-# 可选：给窗口一个固定大小和图标位置（只在有 GUI 会话时生效，失败不影响打包）
+# Optional: fixed window size and icon position (only works in a GUI session; failure is harmless)
 osascript >/dev/null 2>&1 <<'APPLESCRIPT' || true
 tell application "Finder" to set desktop position of desktop to {0, 0}
 APPLESCRIPT
@@ -33,5 +33,5 @@ hdiutil create \
     -ov \
     "$DMG" > /dev/null
 
-echo "完成：$DMG"
+echo "done: $DMG"
 du -h "$DMG"

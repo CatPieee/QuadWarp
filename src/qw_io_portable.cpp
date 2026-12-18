@@ -3,12 +3,8 @@
 #include "qw_io.h"
 
 #define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_ONLY_BMP
-#define STBI_ONLY_TGA
-#define STBI_ONLY_PNM
-#include "../third_party/stb/stb_image.h"
+#include "../third_party/stb/stb_image.h"      // every format stb knows: JPEG, PNG, BMP, TGA,
+                                               // GIF, PSD, PNM, HDR, PIC
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../third_party/stb/stb_image_write.h"
@@ -141,12 +137,55 @@ Img loadImageFile(const char* path) {
     std::vector<unsigned char> buf = readAll(path, ok);
     if (!ok) return Img();
     int w = 0, h = 0, comp = 0;
-    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &comp, 3);
+    // comp is the file's own channel count: 1 gray, 2 gray+alpha, 3 RGB, 4 RGBA
+    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &comp, 0);
     if (!data) return Img();
-    Img im(w, h, 3);
-    memcpy(im.px.data(), data, (size_t)w * h * 3);
+
+    const int c = (comp == 2) ? 4 : (comp == 0 ? 3 : comp);
+    Img im(w, h, c);
+    const unsigned char* src = data;
+    unsigned char* dst = im.px.data();
+    if (comp == c) {
+        memcpy(dst, data, (size_t)w * h * c);
+    } else {   // gray + alpha becomes RGBA, so the alpha survives
+        for (size_t i = 0, n = (size_t)w * h; i < n; i++) {
+            dst[i * 4 + 0] = src[i * 2 + 0];
+            dst[i * 4 + 1] = src[i * 2 + 0];
+            dst[i * 4 + 2] = src[i * 2 + 0];
+            dst[i * 4 + 3] = src[i * 2 + 1];
+        }
+    }
     stbi_image_free(data);
     return applyOrientation(im, exifOrientation(buf.data(), buf.size()));
+}
+
+// What stb can decode and encode here. Anything else falls back to PNG on save.
+bool qwFormatCanRead(int fmt) {
+    switch (fmt) {
+        case QW_FMT_JPEG:
+        case QW_FMT_PNG:
+        case QW_FMT_BMP:
+        case QW_FMT_TGA:
+        case QW_FMT_GIF:
+        case QW_FMT_PSD:
+        case QW_FMT_PNM:
+        case QW_FMT_HDR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool qwFormatCanWrite(int fmt) {
+    switch (fmt) {
+        case QW_FMT_JPEG:
+        case QW_FMT_PNG:
+        case QW_FMT_BMP:
+        case QW_FMT_TGA:
+            return true;
+        default:
+            return false;
+    }
 }
 
 struct FileSink { FILE* f; bool ok; };
@@ -156,16 +195,53 @@ void writeToFile(void* ctx, void* data, int size) {
     if (fwrite(data, 1, (size_t)size, sink->f) != (size_t)size) sink->ok = false;
 }
 
-bool saveImageFile(const Img& img, const char* path, bool jpeg, int quality) {
-    if (!img.ok()) return false;
+bool saveImageFile(const Img& img, const char* path, int quality) {
+    if (!img.ok() || !path) return false;
+    int fmt = qwFormatFromPath(path);
+    if (!qwFormatCanWrite(fmt)) fmt = QW_FMT_PNG;   // unknown extension: PNG
+
+    // BMP has no grayscale or 6-byte pixel form here: expand gray to RGB once.
+    Img gray3;
+    const Img* src = &img;
+    if (fmt == QW_FMT_BMP && img.c == 1) {
+        gray3 = Img(img.w, img.h, 3);
+        for (size_t i = 0, n = (size_t)img.w * img.h; i < n; i++)
+            for (int k = 0; k < 3; k++) gray3.px[i * 3 + k] = img.px[i];
+        src = &gray3;
+    }
+    // TGA stores 15/16/24/32 bits per pixel; 1 channel is not one of them.
+    if (fmt == QW_FMT_TGA && src->c == 1) {
+        gray3 = Img(src->w, src->h, 3);
+        for (size_t i = 0, n = (size_t)src->w * src->h; i < n; i++)
+            for (int k = 0; k < 3; k++) gray3.px[i * 3 + k] = src->px[i];
+        src = &gray3;
+    }
+
     FILE* f = openUtf8(path, "wb");
     if (!f) return false;
     FileSink sink{f, true};
-    int rc;
-    if (jpeg)
-        rc = stbi_write_jpg_to_func(writeToFile, &sink, img.w, img.h, img.c, img.px.data(), quality);
-    else
-        rc = stbi_write_png_to_func(writeToFile, &sink, img.w, img.h, img.c, img.px.data(), img.w * img.c);
+    int rc = 0;
+    const int stride = src->w * src->c;
+    switch (fmt) {
+        case QW_FMT_JPEG:
+            if (quality < 1) quality = 1;
+            if (quality > 100) quality = 100;
+            rc = stbi_write_jpg_to_func(writeToFile, &sink, src->w, src->h, src->c,
+                                        src->px.data(), quality);
+            break;
+        case QW_FMT_BMP:
+            rc = stbi_write_bmp_to_func(writeToFile, &sink, src->w, src->h, src->c,
+                                        src->px.data());
+            break;
+        case QW_FMT_TGA:
+            rc = stbi_write_tga_to_func(writeToFile, &sink, src->w, src->h, src->c,
+                                        src->px.data());
+            break;
+        default:
+            rc = stbi_write_png_to_func(writeToFile, &sink, src->w, src->h, src->c,
+                                        src->px.data(), stride);
+            break;
+    }
     fclose(f);
     return rc != 0 && sink.ok;
 }

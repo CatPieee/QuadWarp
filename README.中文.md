@@ -66,6 +66,19 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 
 <img src="examples/screenshot-en.png" width="760" alt="主界面（英文）">
 
+## 支持格式
+
+存进来什么格式，就存出去什么格式，通道数也不变——这两件事都不用设置。灰度扫描件出来还是灰度，带透明的 PNG 保住 alpha，`.tif` 出来还是 `.tif`。
+
+| | macOS | Windows / Linux |
+| --- | --- | --- |
+| 导入 | PNG、JPEG、TIFF、BMP、GIF、WebP、HEIC、PSD、TGA† | PNG、JPEG、BMP、TGA、GIF、PSD、PNM、HDR |
+| 导出 | PNG、JPEG、TIFF、BMP、GIF、HEIC、WebP‡、PSD† | PNG、JPEG、BMP、TGA |
+
+† 只能读。‡ WebP 写入要 macOS 14 及以上。macOS 的能力表不是照文档猜的，运行时直接问 `CGImageSourceCopyTypeIdentifiers` / `CGImageDestinationCopyTypeIdentifiers`，所以跟这台机器实际能做什么一致。
+
+想换格式就在保存对话框里改扩展名（以你输入的为准），或者用 `qwctl`：`qwctl auto page.tif --out page.png` 会把 TIFF 存成 PNG。
+
 ## 深色 / 浅色
 
 默认跟随系统外观，系统切换时窗口当场换色，不用重启。语言按钮左边的主题按钮按 `自动 → 浅色 → 深色` 循环；macOS 的视图菜单里也有同样的三项。启动时可以用 `QuadWarp --theme dark`（或 `light`、`auto`）固定一种。

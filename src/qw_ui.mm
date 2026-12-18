@@ -565,6 +565,7 @@ static NSTextField* mkNumberField(id target) {
 - (instancetype)initWithImg:(const Img&)rgb
                        base:(NSString*)base
                         dir:(NSString*)dir
+                     format:(int)format
                      parent:(NSWindow*)parent
                     onSaved:(void (^)(NSString* dir))onSaved;
 - (void)present;
@@ -580,11 +581,13 @@ static NSTextField* mkNumberField(id target) {
     Img _rgb;
     NSString* _base;
     NSString* _dir;
+    int _format;
     void (^_onSaved)(NSString*);
 }
 - (instancetype)initWithImg:(const Img&)rgb
                        base:(NSString*)base
                         dir:(NSString*)dir
+                     format:(int)format
                      parent:(NSWindow*)parent
                     onSaved:(void (^)(NSString*))onSaved {
     self = [super init];
@@ -592,6 +595,7 @@ static NSTextField* mkNumberField(id target) {
     _rgb = rgb;
     _base = base.length ? base : TL("Result");
     _dir = dir;
+    _format = format;
     _onSaved = [onSaved copy];
 
     _parent = parent;
@@ -657,8 +661,15 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)save:(id)sender {
     _panel = [NSSavePanel new];
-    _panel.allowedContentTypes = @[ UTTypePNG, UTTypeJPEG ];
-    _panel.nameFieldStringValue = [NSString stringWithFormat:@"%@%@.png", _base, TL("_rectified")];
+    NSMutableArray<UTType*>* types = [NSMutableArray array];
+    for (int f = 1; f < QW_FMT_COUNT; f++) {
+        if (!qwFormatCanWrite(f)) continue;
+        UTType* t = [UTType typeWithFilenameExtension:[NSString stringWithUTF8String:qwFormatExt(f)]];
+        if (t) [types addObject:t];
+    }
+    if (types.count) _panel.allowedContentTypes = types;
+    _panel.nameFieldStringValue = [NSString stringWithFormat:@"%@%@.%s", _base, TL("_rectified"),
+                                   qwFormatExt(_format)];
     if (_dir.length) _panel.directoryURL = [NSURL fileURLWithPath:_dir];
     __weak QWResultSheet* weakSelf = self;
     [_panel beginSheetModalForWindow:_win completionHandler:^(NSModalResponse resp) {
@@ -668,12 +679,11 @@ static NSTextField* mkNumberField(id target) {
     }];
 }
 - (void)writeTo:(NSURL*)url {
-    NSString* ext = url.pathExtension.lowercaseString;
-    bool jpeg = [ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"];
-    if (ext.length == 0) {
-        url = [url URLByAppendingPathExtension:@"png"];
+    if (url.pathExtension.length == 0) {
+        url = [url URLByAppendingPathExtension:
+                         [NSString stringWithUTF8String:qwFormatExt(_format)]];
     }
-    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, jpeg, 95);
+    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, 95);
     if (!ok) {
         NSAlert* a = [NSAlert new];
         a.messageText = TL("Save failed");
@@ -709,6 +719,7 @@ static NSTextField* mkNumberField(id target) {
     NSButton *_chkAuto, *_chkPrev;
     NSButton *_btnLang, *_btnTheme;
     NSString* _outBase;
+    NSString* _srcPath;     // where the image came from; sets the save format
     NSString* _lastDir;
     int _mode;              // 0 auto / 1 free / 2 ratio
     CGFloat _ratio;
@@ -1251,6 +1262,7 @@ static BOOL systemPrefersDark(void) {
     }
     NSString* base = path.lastPathComponent.stringByDeletingPathExtension;
     _outBase = base.length ? base : TL("image");
+    _srcPath = path;
     NSURL* u = [NSURL fileURLWithPath:path];
     _lastDir = u.URLByDeletingLastPathComponent.path;
     [self useImage:img label:path.lastPathComponent];
@@ -1272,6 +1284,7 @@ static BOOL systemPrefersDark(void) {
                 NSDateFormatter* df = [NSDateFormatter new];
                 df.dateFormat = @"MMdd_HHmm";
                 _outBase = [NSString stringWithFormat:TL("clipboard_%@"), [df stringFromDate:[NSDate date]]];
+                _srcPath = nil;     // no file, so the result is written as PNG
                 [self useImage:img label:@"Clipboard"];
                 return;
             }
@@ -1285,6 +1298,7 @@ static BOOL systemPrefersDark(void) {
 
 - (void)doNew:(id)sender {
     _outBase = TL("Result");
+    _srcPath = nil;
     [_canvas clearImage];
     _prevImg = Img();
     _prevScale = 1;
@@ -1544,6 +1558,7 @@ static BOOL systemPrefersDark(void) {
     _result = [[QWResultSheet alloc] initWithImg:out
                                            base:_outBase
                                             dir:_lastDir ?: NSHomeDirectory()
+                                         format:qwSaveFormatFor(_srcPath.fileSystemRepresentation)
                                          parent:_win
                                         onSaved:^(NSString* dir) {
                                             QWController* s2 = weakSelf;

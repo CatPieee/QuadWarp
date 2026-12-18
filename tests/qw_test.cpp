@@ -149,7 +149,55 @@ int main(int argc, char** argv) {
         check(sqrt(var) < 3.0, "supersampled downscale stays uniform (no moire)");
     }
 
-    // 6. detection on a real sample
+    // 6. formats: the channel count survives a save/load round trip, and the extension
+    //    decides the format on the way out
+    {
+        Img gray(64, 48, 1);
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < 64; x++) *gray.at(x, y) = (unsigned char)(x * 4);
+        Img rgb(64, 48, 3);
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < 64; x++) {
+                unsigned char* p = rgb.at(x, y);
+                p[0] = (unsigned char)(x * 4); p[1] = 80; p[2] = 160;
+            }
+        Img alpha(64, 48, 4);
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < 64; x++) {
+                unsigned char* p = alpha.at(x, y);
+                p[0] = (unsigned char)(x * 4); p[1] = 80; p[2] = 160;
+                p[3] = (unsigned char)(y * 5);
+            }
+
+        struct Case { const char* ext; int channels; };
+        const Case cases[] = {{"png", 1}, {"png", 4}, {"jpg", 3}, {"bmp", 3}, {"tga", 3}};
+        for (const Case& c : cases) {
+            int fmt = qwFormatFromPath((std::string("x.") + c.ext).c_str());
+            if (!qwFormatCanWrite(fmt)) continue;
+            const Img& src = c.channels == 1 ? gray : (c.channels == 4 ? alpha : rgb);
+            std::string out = (tmp / (std::string("qw_fmt_") + std::to_string(c.channels) + "." +
+                                      c.ext)).string();
+            bool wrote = saveImageFile(src, out.c_str(), 95);
+            Img back = wrote ? loadImageFile(out.c_str()) : Img();
+            char what[160];
+            snprintf(what, sizeof what, "%s write+read, %d channel(s)", c.ext, c.channels);
+            check(wrote && back.ok(), what);
+            if (back.ok() && c.ext[0] != 'j') {   // JPEG is lossy, so only its size is checked
+                snprintf(what, sizeof what, "%s keeps %d channel(s)", c.ext, c.channels);
+                check(back.c == c.channels, what);
+            }
+        }
+        // The default save format follows the source file, and falls back to PNG
+        check(qwSaveFormatFor("photo.TIFF") == QW_FMT_TIFF ||
+                  !qwFormatCanWrite(QW_FMT_TIFF),
+              "a TIFF source keeps TIFF when TIFF can be written");
+        check(qwSaveFormatFor("scan.psd") == (qwFormatCanWrite(QW_FMT_PSD) ? QW_FMT_PSD : QW_FMT_PNG),
+              "an unwritable source format falls back to PNG");
+        check(qwSaveFormatFor("noext") == QW_FMT_PNG, "no extension means PNG");
+        check(qwFormatFromPath("a/b/c.JPEG") == QW_FMT_JPEG, "extensions are case-insensitive");
+    }
+
+    // 7. detection on a real sample
     if (argc > 1) {
         Img im = loadImageFile(argv[1]);
         if (!im.ok()) { printf("cannot read image: %s\n", argv[1]); fails++; }
@@ -164,7 +212,7 @@ int main(int argc, char** argv) {
                 printf("corners: (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f), %.0f ms\n",
                        q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], ms);
                 Img out = warpByQuad(im, q, 800, 600);
-                saveImageFile(out, warpOut.c_str(), false);
+                saveImageFile(out, warpOut.c_str());
                 Img ov = im;
                 for (int i = 0; i < 4; i++)
                     drawLine(ov, q[i * 2], q[i * 2 + 1],
@@ -180,7 +228,7 @@ int main(int argc, char** argv) {
                             p[0] = 0; p[1] = 220; p[2] = 255;
                         }
                 }
-                saveImageFile(ov, ovlOut.c_str(), false);
+                saveImageFile(ov, ovlOut.c_str());
             }
             check(ok && sc > 0.4f, "detectQuad finds a confident quad");
         }

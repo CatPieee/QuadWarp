@@ -119,7 +119,8 @@ void blitImage(Gfx& g, const Img& img, float dx, float dy, float dw, float dh) {
     int y0 = std::max(0, (int)std::floor(dy)), y1 = std::min(g.h, (int)std::ceil(dy + dh));
     if (x1 <= x0 || y1 <= y0) return;
     float sx = img.w / dw, sy = img.h / dh;
-    bool gray = (img.c == 1);
+    const bool gray = (img.c == 1);
+    const bool alpha = (img.c == 4);
     for (int y = y0; y < y1; ++y) {
         float fy = (y + 0.5f - dy) * sy - 0.5f;
         int iy = (int)std::floor(fy);
@@ -137,19 +138,30 @@ void blitImage(Gfx& g, const Img& img, float dx, float dy, float dw, float dh) {
             const unsigned char* p10 = img.at(ix2, iy);
             const unsigned char* p01 = img.at(ix, iy2);
             const unsigned char* p11 = img.at(ix2, iy2);
+            auto bil = [&](int k) {
+                return p00[k] * (1 - tx) * (1 - ty) + p10[k] * tx * (1 - ty) +
+                       p01[k] * (1 - tx) * ty + p11[k] * tx * ty;
+            };
+            const int stride = img.c;
             int r, gg, b;
             if (gray) {
-                float v = (p00[0] * (1 - tx) * (1 - ty) + p10[0] * tx * (1 - ty) +
-                           p01[0] * (1 - tx) * ty + p11[0] * tx * ty);
-                r = gg = b = (int)v;
+                r = gg = b = (int)bil(0);
             } else {
-                r = (int)(p00[0] * (1 - tx) * (1 - ty) + p10[0] * tx * (1 - ty) +
-                          p01[0] * (1 - tx) * ty + p11[0] * tx * ty);
-                gg = (int)(p00[1] * (1 - tx) * (1 - ty) + p10[1] * tx * (1 - ty) +
-                           p01[1] * (1 - tx) * ty + p11[1] * tx * ty);
-                b = (int)(p00[2] * (1 - tx) * (1 - ty) + p10[2] * tx * (1 - ty) +
-                          p01[2] * (1 - tx) * ty + p11[2] * tx * ty);
+                r = (int)bil(0);
+                gg = (int)bil(1);
+                b = (int)bil(2);
             }
+            if (alpha) {   // blend onto what is already in the frame buffer
+                const float a = (float)(p00[3] * (1 - tx) * (1 - ty) + p10[3] * tx * (1 - ty) +
+                                        p01[3] * (1 - tx) * ty + p11[3] * tx * ty) / 255.f;
+                const uint32_t under = row[x];
+                const int ur = (int)((under >> 16) & 0xFF), ug = (int)((under >> 8) & 0xFF);
+                const int ub = (int)(under & 0xFF);
+                r = (int)(r * a + ur * (1 - a));
+                gg = (int)(gg * a + ug * (1 - a));
+                b = (int)(b * a + ub * (1 - a));
+            }
+            (void)stride;
             row[x] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)gg << 8) | (uint32_t)b;
         }
     }

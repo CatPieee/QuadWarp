@@ -313,15 +313,18 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     if (dir.empty()) dir = fs::current_path();
     std::string base = _outBase.empty() ? T("Result") : _outBase;
 
+    // Same format as the file that came in (PNG when that one cannot be written), and the
+    // pixel buffer kept its channel count, so nothing is converted behind the user's back.
+    const std::string ext = std::string(".") + qwFormatExt(qwSaveFormatFor(_path.c_str()));
     fs::path target;
     for (int i = 1; i < 1000; ++i) {
-        std::string name = base + T("_rectified") + (i == 1 ? "" : std::to_string(i)) + ".png";
+        std::string name = base + T("_rectified") + (i == 1 ? "" : std::to_string(i)) + ext;
         target = dir / pathFromUtf8(name);
         if (!fs::exists(target)) break;
     }
 
     std::string p = pathToUtf8(target);
-    if (!saveImageFile(out, p.c_str(), false)) { err = std::string(T("Cannot write file: ")) + p; return false; }
+    if (!saveImageFile(out, p.c_str())) { err = std::string(T("Cannot write file: ")) + p; return false; }
     savedPath = p;
 
     char msg[1024];
@@ -736,14 +739,8 @@ void QwUi::build(std::vector<QwCmd>& out) {
 // ---------------------------------------------------------------- built-in file picker
 
 static bool isImageName(const std::string& n) {
-    size_t dot = n.find_last_of('.');
-    if (dot == std::string::npos) return false;
-    std::string e = n.substr(dot + 1);
-    for (auto& c : e) c = (char)::tolower((unsigned char)c);
-    static const char* exts[] = {"png", "jpg", "jpeg", "bmp", "tga", "gif",
-                                 "tif", "tiff", "webp", "heic", "heif"};
-    for (const char* x : exts) if (e == x) return true;
-    return false;
+    const int fmt = qwFormatFromPath(n.c_str());
+    return fmt != QW_FMT_UNKNOWN && qwFormatCanRead(fmt);
 }
 
 void QwUi::chooserOpen() {

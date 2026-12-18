@@ -35,6 +35,27 @@ View menu carries the same three choices. `--theme dark`, `--theme light` or
 On macOS the two on/off options (**Auto-detect on load**, **Live preview**) sit in the
 View menu; the toolbar keeps the buttons only.
 
+## Formats and channels
+
+The file you open decides both the output format and the number of channels: open a TIFF,
+the result is a TIFF; open a grayscale JPEG, the result is a grayscale JPEG; open a PNG
+with transparency, the result is a PNG with the alpha channel intact. Nothing is converted
+on the way through, and there is no format menu to set.
+
+To write something else, change the extension in the save dialog (macOS) — the extension
+you type wins. The same rule applies on the command line:
+
+```
+qwctl auto page.tif            # -> page_rectified.tif
+qwctl auto page.tif --out x.png  # TIFF in, PNG out
+qwctl auto page.jpg --jpeg     # source already JPEG, same thing
+```
+
+macOS reads and writes whatever ImageIO supports on that machine (PNG, JPEG, TIFF, BMP,
+GIF, WebP, HEIC, PSD, TGA — WebP writing needs macOS 14). Windows and Linux use the bundled
+stb decoders: PNG, JPEG, BMP, TGA, GIF, PSD, PNM, HDR in; PNG, JPEG, BMP, TGA out. Requesting
+a format that cannot be written falls back to PNG.
+
 ## Detection
 
 When an image is opened or pasted (**Auto-detect on load** is on by default), the app

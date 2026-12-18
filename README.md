@@ -64,7 +64,25 @@ No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa,
 
 English and Chinese, switchable at any time with the button at the right end of the toolbar (`EN` / `中文`) — no restart. The app starts in the language of your system; force one with `QuadWarp --lang en` or `--lang zh`.
 
-The choice also changes the exported file name: English UI saves `<original-name>_rectified.png`, Chinese UI saves `<原图名>_校正.png`. The bundle, the executable and the Dock entry are all called `QuadWarp`.
+The choice also changes the exported file name: English UI saves `<original-name>_rectified`, Chinese UI saves `<原图名>_校正`, and the extension is the one the source file had. The bundle, the executable and the Dock entry are all called `QuadWarp`.
+
+## Formats
+
+Open anything the system can decode, save in the same format, with the same channels — no
+setting for either. What goes in decides what comes out: a grayscale scan comes back
+grayscale, a PNG with transparency keeps its alpha, and a `.tif` produces a `.tif`.
+
+| | macOS | Windows / Linux |
+| --- | --- | --- |
+| Read | PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, PSD, TGA† | PNG, JPEG, BMP, TGA, GIF, PSD, PNM, HDR |
+| Write | PNG, JPEG, TIFF, BMP, GIF, HEIC, WebP‡, PSD† | PNG, JPEG, BMP, TGA |
+
+† read only. ‡ WebP writing needs macOS 14 or newer. The list is not a promise guessed from
+the docs: on macOS it comes from `CGImageSourceCopyTypeIdentifiers` /
+`CGImageDestinationCopyTypeIdentifiers` at run time, so it matches the machine.
+
+Pick another format in the save dialog (the extension you type wins), or with `qwctl`:
+`qwctl auto page.tif --out page.png` writes PNG from a TIFF source.
 
 ## Light and dark
 
@@ -167,6 +185,7 @@ include/qw_io.h             image I/O interface
 src/qw_core.cpp             core algorithm, plain C++: point ordering, homography, warp, detection
 src/qw_io.mm                image I/O for macOS: ImageIO (HEIC/TIFF/WebP, EXIF), PNG/JPEG
 src/qw_io_portable.cpp      image I/O for Windows/Linux: bundled stb headers, EXIF orientation
+src/qw_formats.cpp          format table: extension <-> format, save-in-the-source-format rule
 src/qw_ui_model.cpp         shared UI logic: layout, hit-testing, points, preview, export naming
 include/qw_ui_model.h       its interface + the draw-command list back ends execute
 src/qw_ui.mm                macOS front end: AppKit

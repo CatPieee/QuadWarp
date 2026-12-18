@@ -41,7 +41,7 @@ endif()
 set(QW_MSVC_FLAGS $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 # ---- command line tool (all platforms) ----
-add_executable(qwctl tools/qwctl.cpp src/qw_core.cpp ${QW_IO_SRC})
+add_executable(qwctl tools/qwctl.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
 target_include_directories(qwctl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(qwctl PRIVATE ${QW_MSVC_FLAGS})
 if(APPLE)
@@ -62,6 +62,7 @@ if(APPLE AND QUADWARP_BUILD_GUI)
         src/qw_io.mm
         src/qw_i18n.cpp
         src/qw_theme.cpp
+        src/qw_formats.cpp
         src/qw_ui.mm
     )
     target_include_directories(QuadWarp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -113,6 +114,7 @@ if(WIN32 AND QUADWARP_BUILD_GUI)
         src/qw_io_portable.cpp
         src/qw_i18n.cpp
         src/qw_theme.cpp
+        src/qw_formats.cpp
         src/qw_ui_model.cpp
         src/ui_win32.cpp
     )
@@ -139,6 +141,7 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
             src/qw_io_portable.cpp
             src/qw_i18n.cpp
             src/qw_theme.cpp
+            src/qw_formats.cpp
             src/qw_ui_model.cpp
             src/ui_linux.cpp
         )
@@ -157,10 +160,10 @@ endif()
 
 # ---- regression tests ----
 if(QUADWARP_BUILD_TESTS)
-    add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp ${QW_IO_SRC})
+    add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
     # UI model test: no window, just the click four corners -> warp -> save chain
-    add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp ${QW_IO_SRC}
-                 src/qw_i18n.cpp src/qw_theme.cpp src/qw_ui_model.cpp)
+    add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC}
+                 src/qw_i18n.cpp src/qw_theme.cpp src/qw_formats.cpp src/qw_ui_model.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_ui_test PRIVATE ${QW_MSVC_FLAGS})
     target_include_directories(qw_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

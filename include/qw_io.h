@@ -1,15 +1,52 @@
-// Image I/O through ImageIO: reads HEIC/TIFF/WebP and applies the EXIF orientation.
+// Image I/O. One header, two back ends:
+//   macOS          ImageIO (HEIC, TIFF, WebP, PSD, GIF, BMP, ... and EXIF orientation)
+//   Windows/Linux  stb_image + stb_image_write (JPEG, PNG, BMP, TGA, GIF, PSD, PNM, HDR)
+//
+// The pixel buffer keeps the channel count of the file it came from: 1 grayscale,
+// 3 RGB, 4 RGBA. Saving writes that same layout back, in the format the file name asks
+// for, so "open a PNG with alpha, get a PNG with alpha" needs no option anywhere.
 #pragma once
 #include "qw_core.h"
 #ifdef __OBJC__
 #import <CoreGraphics/CoreGraphics.h>
 #endif
 
+enum QwFormat {
+    QW_FMT_UNKNOWN = 0,
+    QW_FMT_PNG,
+    QW_FMT_JPEG,
+    QW_FMT_BMP,
+    QW_FMT_TGA,
+    QW_FMT_TIFF,
+    QW_FMT_GIF,
+    QW_FMT_WEBP,
+    QW_FMT_HEIC,
+    QW_FMT_PSD,
+    QW_FMT_PNM,
+    QW_FMT_HDR,
+    QW_FMT_COUNT
+};
+
+// Extension (no dot) -> format, case-insensitive; QW_FMT_UNKNOWN when the name has none.
+int qwFormatFromPath(const char* path);
+// Format -> canonical extension ("png", "jpg", ...), "" for unknown.
+const char* qwFormatExt(int fmt);
+// Format -> display name ("PNG", "JPEG", ...), "" for unknown.
+const char* qwFormatName(int fmt);
+// What this build can decode / encode. Answered by the platform back end.
+bool qwFormatCanRead(int fmt);
+bool qwFormatCanWrite(int fmt);
+// Format to save in when the user did not ask: the source's own, or PNG when that one
+// cannot be written (e.g. a PSD that was only read).
+int qwSaveFormatFor(const char* sourcePath);
+
 Img loadImageFile(const char* path);
+// Format comes from the extension of `path`; quality only matters for lossy formats.
+bool saveImageFile(const Img& img, const char* path, int quality = 95);
+
 #ifdef __OBJC__
-// Build a CGImage from an RGB buffer (the caller releases it).
+// Build a CGImage from a 1/3/4-channel buffer (the caller releases it).
 CGImageRef ImgToCGImage(const Img& img);
-// Convert a CGImage into an RGB buffer (transparent areas composited on white).
+// Convert a CGImage into a 1/3/4-channel buffer (alpha kept, transparent composited on white).
 Img ImgFromCGImage(CGImageRef cg);
 #endif
-bool saveImageFile(const Img& img, const char* path, bool jpeg, int quality = 95);

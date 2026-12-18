@@ -14,6 +14,7 @@ clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -I "$ROOT/include" \
     -o "$ROOT/.obj/$NAME" \
     "$ROOT/src/qw_core.cpp" "$ROOT/src/qw_io.mm" "$ROOT/src/qw_i18n.cpp" "$ROOT/src/qw_theme.cpp" \
+    "$ROOT/src/qw_formats.cpp" \
     "$ROOT/src/qw_ui.mm" \
     -framework Cocoa -framework ImageIO -framework CoreGraphics \
     -framework UniformTypeIdentifiers

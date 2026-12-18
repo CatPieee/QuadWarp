@@ -28,13 +28,14 @@ static void usage() {
         "  qwctl auto   <image> [--min-score 0.4]        detect the corners, then rectify\n"
         "\n"
         "Options:\n"
-        "  --out <file>        output path, default <name>_rectified.png next to the source\n"
+        "  --out <file>        output path; the extension picks the format, default\n"
+        "                      <name>_rectified.<source format> next to the source\n"
         "  --suffix <text>     default \"_rectified\"\n"
         "  --ratio <ratio>     a4p a4l a5p 1:1 16:9 4:3 3:2 card\n"
         "  --width <px>        output width (with --ratio the height follows the ratio)\n"
         "  --height <px>       output height (only without --ratio)\n"
-        "  --jpeg              write JPEG instead of PNG\n"
-        "  --quality <1-100>   JPEG quality, default 95\n"
+        "  --jpeg              write JPEG instead of the source format\n"
+        "  --quality <1-100>   quality for lossy formats, default 95\n"
         "\n"
         "Examples:\n"
         "  qwctl auto scan.jpg --ratio a4p\n"
@@ -169,12 +170,14 @@ static int run(const std::vector<std::string>& args) {
     if (!out.ok()) { fprintf(stderr, "warp failed\n"); return 1; }
 
     if (outPath.empty()) {
+        // Same format as the source; --jpeg overrides that.
+        int fmt = jpeg ? QW_FMT_JPEG : qwSaveFormatFor(inPath.c_str());
         fs::path p = toPath(inPath);
         std::string stem = fromPath(p.stem());
         fs::path dir = p.parent_path();
-        outPath = fromPath(dir / toPath(stem + suffix + (jpeg ? ".jpg" : ".png")));
+        outPath = fromPath(dir / toPath(stem + suffix + "." + qwFormatExt(fmt)));
     }
-    if (!saveImageFile(out, outPath.c_str(), jpeg, quality)) {
+    if (!saveImageFile(out, outPath.c_str(), quality)) {
         fprintf(stderr, "cannot write file: %s\n", outPath.c_str());
         return 1;
     }

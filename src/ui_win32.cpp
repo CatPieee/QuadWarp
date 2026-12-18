@@ -165,14 +165,27 @@ HBITMAP bitmapFor(const Img* img) {
     if (!bmp || !bits) return nullptr;
 
     unsigned char* dst = (unsigned char*)bits;
-    const bool gray = (img->c == 1);
+    const int c = img->c;
+    const bool hasAlpha = (c == 4);
+    // GDI blits are opaque, so alpha is flattened onto the canvas colour first.
+    const uint32_t bgc = qwColors().panelBg;
+    const int bgR = (bgc >> 16) & 0xFF, bgG = (bgc >> 8) & 0xFF, bgB = bgc & 0xFF;
     for (int y = 0; y < img->h; ++y) {
         const unsigned char* src = img->row(y);
         unsigned char* d = dst + (size_t)y * img->w * 4;
         for (int x = 0; x < img->w; ++x) {
             unsigned char r, g, b;
-            if (gray) { r = g = b = src[x]; }
-            else { r = src[x * 3]; g = src[x * 3 + 1]; b = src[x * 3 + 2]; }
+            if (c == 1) { r = g = b = src[x]; }
+            else {
+                const unsigned char* p = src + (size_t)x * c;
+                r = p[0]; g = p[1]; b = p[2];
+                if (hasAlpha && p[3] != 255) {
+                    const int a = p[3];
+                    r = (unsigned char)((r * a + bgR * (255 - a)) / 255);
+                    g = (unsigned char)((g * a + bgG * (255 - a)) / 255);
+                    b = (unsigned char)((b * a + bgB * (255 - a)) / 255);
+                }
+            }
             d[x * 4 + 0] = b;
             d[x * 4 + 1] = g;
             d[x * 4 + 2] = r;
@@ -345,8 +358,8 @@ void openFileDialog() {
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = gWnd;
-    std::wstring filter = trw("Image (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)");
-    filter += L"\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp\0";
+    std::wstring filter = trw("Image (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.tga;*.psd;*.pnm;*.hdr)");
+    filter += L"\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.tga;*.psd;*.pnm;*.hdr\0";
     filter += trw("All files (*.*)");
     filter += L"\0*.*\0";
     std::wstring title = trw("Open image");

@@ -67,6 +67,7 @@ void applyTitleBarTheme(HWND hwnd) {
 }
 
 void requestRedraw();
+void refreshTitleWin();
 
 // Repaint with the palette that is now active.
 void refreshTheme(HWND hwnd) {

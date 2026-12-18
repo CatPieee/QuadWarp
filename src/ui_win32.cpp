@@ -353,8 +353,25 @@ std::wstring trw(const char* zh) { return utf8ToWide(T(zh)); }
 
 // ---------------- file dialog / clipboard ----------------
 
+// A selection or a drop may hold several files and folders: expand it, then either load
+// one image or start a batch.
+void openInputs(const std::vector<std::string>& inputs) {
+    std::vector<std::string> files;
+    if (!qwCollectImages(inputs, files)) {
+        gUi->note(T("That selection has no images"));
+        return;
+    }
+    std::string err;
+    if (files.size() == 1) {
+        if (!gUi->loadFile(files[0].c_str(), err)) gUi->note(err);
+        return;
+    }
+    if (!gUi->openList(files, err)) gUi->note(err);
+}
+
 void openFileDialog() {
-    wchar_t buf[MAX_PATH] = L"";
+    std::vector<wchar_t> big(32768, 0);
+    wchar_t* buf = big.data();
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = gWnd;
@@ -365,13 +382,22 @@ void openFileDialog() {
     std::wstring title = trw("Open image");
     ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = buf;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.nMaxFile = (DWORD)big.size();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
     ofn.lpstrTitle = title.c_str();
     if (!GetOpenFileNameW(&ofn)) return;
-    std::string path = wideToUtf8(buf);
-    std::string err;
-    if (!gUi->loadFile(path.c_str(), err)) gUi->note(err);
+
+    // One name means one file; otherwise the first string is the folder and the rest are names
+    std::vector<std::string> inputs;
+    const wchar_t* p = buf;
+    std::string dir = wideToUtf8(p);
+    p += wcslen(p) + 1;
+    if (*p == 0) {
+        inputs.push_back(dir);
+    } else {
+        for (; *p; p += wcslen(p) + 1) inputs.push_back(dir + "\\" + wideToUtf8(p));
+    }
+    openInputs(inputs);
 }
 
 // Take the image from the clipboard (including bitmaps copied by other programs, such as a screenshot tool)
@@ -521,9 +547,16 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_KEYDOWN: {
             if (!gUi) return 0;
+            const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (ctrl && (wp == VK_RIGHT || wp == VK_LEFT)) {   // step through the batch list
+                std::string err;
+                const bool ok = (wp == VK_RIGHT) ? gUi->selectNext(err) : gUi->selectPrev(err);
+                if (!ok && !err.empty()) gUi->note(err);
+                requestRedraw();
+                return 0;
+            }
             int k = mapKey(wp);
             if (k) {
-                bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 gUi->key(k, ctrl);
                 requestRedraw();
             }
@@ -531,14 +564,19 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_DROPFILES: {
             HDROP drop = (HDROP)wp;
-            wchar_t path[1024];
-            if (DragQueryFileW(drop, 0, path, 1024) && gUi) {
-                std::string p = wideToUtf8(path);
-                std::string err;
-                if (!gUi->loadFile(p.c_str(), err)) gUi->note(err);
-                requestRedraw();
+            std::vector<std::string> inputs;
+            if (gUi) {
+                const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+                for (UINT i = 0; i < n; i++) {
+                    wchar_t path[1024];
+                    if (DragQueryFileW(drop, i, path, 1024)) inputs.push_back(wideToUtf8(path));
+                }
             }
             DragFinish(drop);
+            if (gUi && !inputs.empty()) {
+                openInputs(inputs);
+                requestRedraw();
+            }
             return 0;
         }
         case WM_TIMER:

@@ -66,6 +66,28 @@ English and Chinese, switchable at any time with the button at the right end of 
 
 The choice also changes the exported file name: English UI saves `<original-name>_rectified`, Chinese UI saves `<原图名>_校正`, and the extension is the one the source file had. The bundle, the executable and the Dock entry are all called `QuadWarp`.
 
+## Batch: many images, one pass
+
+Select several files at once — or a whole folder — and the app keeps them in a list down the
+left side, ticking each one off as it is saved and jumping straight to the next. Folders work
+everywhere folders make sense: in the open dialog (macOS and Windows open panels accept
+directories), in the Linux file picker (`All in folder`), and by dropping a folder on the
+window on any platform.
+
+<img src="examples/screenshot-batch-light.png" width="760" alt="Batch list on the left">
+
+- One image stays a plain single-image window: the list only appears when there is more than one
+- Saving a result ticks the row and loads the next unfinished image, so four clicks and Return
+  are all one page costs
+- In a batch the result is written next to its source as `<name>_rectified.<ext>` without a save
+  dialog; with a single image you still pick the location
+- `⌘]` / `⌘[` (macOS) or `Ctrl+→` / `Ctrl+←` (Windows, Linux) step through the list by hand
+- Rows show a ✓ when done, and the count at the top of the list says how far along you are
+
+Dark mode, batch list:
+
+<img src="examples/screenshot-batch-dark.png" width="760" alt="Batch list in dark mode">
+
 ## Formats
 
 Open anything the system can decode, save in the same format, with the same channels — no

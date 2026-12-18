@@ -122,7 +122,7 @@ static NSTextField* mkNumberField(id target) {
 @property(nonatomic, copy) void (^onPtsChanged)(void);
 @property(nonatomic, copy) void (^onHint)(NSString*);
 @property(nonatomic, copy) NSSize (^sizeProvider)(void);
-@property(nonatomic, copy) void (^onOpenFile)(NSString*);
+@property(nonatomic, copy) void (^onOpenFiles)(NSArray<NSString*>*);
 @property(nonatomic, copy) void (^onReturn)(void);
 @property(nonatomic) BOOL suppressNextClick;
 - (void)setImage:(const Img&)img;
@@ -542,13 +542,12 @@ static NSTextField* mkNumberField(id target) {
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     NSArray* urls = [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:nil];
-    for (NSURL* u in urls) {
-        if (u.isFileURL) {
-            if (self.onOpenFile) self.onOpenFile(u.path);
-            return YES;
-        }
-    }
-    return NO;
+    NSMutableArray<NSString*>* paths = [NSMutableArray array];
+    for (NSURL* u in urls)
+        if (u.isFileURL && u.path) [paths addObject:u.path];
+    if (!paths.count) return NO;
+    if (self.onOpenFiles) self.onOpenFiles(paths);
+    return YES;
 }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
@@ -568,6 +567,7 @@ static NSTextField* mkNumberField(id target) {
                      format:(int)format
                      parent:(NSWindow*)parent
                     onSaved:(void (^)(NSString* dir))onSaved;
+@property(nonatomic, copy) NSString* autoPath;   // batch: write here without asking
 - (void)present;
 @end
 
@@ -653,6 +653,15 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)windowDidResize:(NSNotification*)n { [self layoutSubviews]; }
 - (void)present {
+    if (_autoPath.length) {           // batch: no dialog, no extra alert, straight on
+        NSURL* u = [NSURL fileURLWithPath:_autoPath];
+        [[NSFileManager defaultManager] createDirectoryAtURL:u.URLByDeletingLastPathComponent
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:NULL];
+        [self writeTo:u quiet:YES];
+        return;
+    }
     [_parent beginSheet:_win completionHandler:nil];
 }
 - (void)close:(id)sender {
@@ -675,10 +684,10 @@ static NSTextField* mkNumberField(id target) {
     [_panel beginSheetModalForWindow:_win completionHandler:^(NSModalResponse resp) {
         QWResultSheet* self2 = weakSelf;
         if (!self2 || resp != NSModalResponseOK) return;
-        [self2 writeTo:self2->_panel.URL];
+        [self2 writeTo:self2->_panel.URL quiet:NO];
     }];
 }
-- (void)writeTo:(NSURL*)url {
+- (void)writeTo:(NSURL*)url quiet:(BOOL)quiet {
     if (url.pathExtension.length == 0) {
         url = [url URLByAppendingPathExtension:
                          [NSString stringWithUTF8String:qwFormatExt(_format)]];
@@ -693,6 +702,7 @@ static NSTextField* mkNumberField(id target) {
     }
     _dir = url.URLByDeletingLastPathComponent.path;
     if (_onSaved) _onSaved(_dir);
+    if (quiet) { [self close:nil]; return; }
     NSAlert* a = [NSAlert new];
     a.messageText = TL("Saved");
     a.informativeText = [NSString stringWithFormat:TL("Saved to:\n%@"), url.path];
@@ -702,7 +712,8 @@ static NSTextField* mkNumberField(id target) {
 
 // ---------------------------------------------------------------- main window
 
-@interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
+@interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate,
+                                   NSTableViewDataSource, NSTableViewDelegate>
 @end
 
 @implementation QWController {
@@ -730,6 +741,15 @@ static NSTextField* mkNumberField(id target) {
     QWResultSheet* _result;
     NSMutableArray* _toolbarItems;
     NSString* _pendingPath;
+
+    // batch: the list on the left, one row per image
+    NSView* _rootView;
+    NSScrollView* _listPane;
+    NSTableView* _table;
+    NSMutableArray<NSString*>* _files;
+    NSMutableIndexSet* _doneIdx;
+    NSInteger _selIdx;
+    BOOL _loadingRow;
 }
 
 static NSString* ratioName(int i) {
@@ -764,14 +784,13 @@ static const int kRatioCount = 11;
     [NSApp activateIgnoringOtherApps:YES];
     // opened from the command line or by dropping a file on the icon
     NSArray<NSString*>* args = NSProcessInfo.processInfo.arguments;
+    NSMutableArray<NSString*>* inputs = [NSMutableArray array];
     for (NSUInteger i = 1; i < args.count; i++) {
         NSString* a = args[i];
         if ([a hasPrefix:@"-"]) continue;
-        if ([NSFileManager.defaultManager fileExistsAtPath:a]) {
-            [self loadPath:a];
-            break;
-        }
+        if ([NSFileManager.defaultManager fileExistsAtPath:a]) [inputs addObject:a];
     }
+    if (inputs.count) [self openInputs:inputs];
     if (NSProcessInfo.processInfo.environment[@"QW_SELFTEST"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ [self runSelfTest]; });
@@ -855,6 +874,56 @@ static const int kRatioCount = 11;
     [self doDetect:nil];
     report(_canvas.pointCount == 4, @"Smart detect produced four points again");
 
+    // batch: a folder becomes a list, saving one moves straight on to the next
+    NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qw_self_batch"];
+    NSFileManager* fm = NSFileManager.defaultManager;
+    [fm removeItemAtPath:dir error:NULL];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString* src = _srcPath;
+    for (int i = 1; i <= 3; i++) {
+        [fm copyItemAtPath:src
+                    toPath:[dir stringByAppendingPathComponent:
+                                             [NSString stringWithFormat:@"page%d.jpg", i]]
+                     error:NULL];
+    }
+    [self openInputs:@[ dir ]];
+    report(_files.count == 3, @"Folder import lists three images");
+    report(!_listPane.hidden, @"Batch list appears");
+    report(_selIdx == 0, @"Batch starts on the first image");
+
+    // the canvas is narrower now, so map the corners again
+    NSSize b2 = _canvas.bounds.size;
+    CGFloat sc2 = MIN(b2.width / 2600.0, b2.height / 2000.0) * 0.94;
+    CGFloat ox2 = (b2.width - 2600 * sc2) / 2, oy2 = (b2.height - 2000 * sc2) / 2;
+    void (^click2)(CGFloat, CGFloat) = ^(CGFloat ix, CGFloat iy) {
+        NSPoint inView = NSMakePoint(ix * sc2 + ox2, iy * sc2 + oy2);
+        NSPoint inWin = [_canvas convertPoint:inView toView:nil];
+        NSEvent* d = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:inWin
+                                  modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                        context:nil eventNumber:0 clickCount:1 pressure:1];
+        [_canvas mouseDown:d];
+        NSEvent* u = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:inWin
+                                  modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                        context:nil eventNumber:0 clickCount:1 pressure:0];
+        [_canvas mouseUp:u];
+    };
+    [_canvas clearPoints];
+    click2(519, 299);
+    click2(2051, 179);
+    click2(2181, 1651);
+    click2(398, 1781);
+    NSEvent* ret2 = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                               modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                     context:nil characters:@"\r"
+                    charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+    [_canvas keyDown:ret2];
+    report([_doneIdx containsIndex:0], @"Saving ticks off the first image");
+    report(_selIdx == 1, @"Batch moves on to the second image");
+    NSString* out1 = [dir stringByAppendingPathComponent:
+                              [NSString stringWithFormat:@"page1%@.jpg", TL("_rectified")]];
+    report([fm fileExistsAtPath:out1], @"Result is written next to the source, no dialog");
+    [fm removeItemAtPath:dir error:NULL];
+
     // new task
     [self doNew:nil];
     report(![_canvas hasImage] && _canvas.pointCount == 0, @"New task clears the image and all points");
@@ -918,6 +987,8 @@ static const int kRatioCount = 11;
     NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:TL("File")];
     NSMenuItem* mi = [fileMenu addItemWithTitle:TL("Open Image…") action:@selector(doOpen:) keyEquivalent:@"o"];
     mi.target = self;
+    mi = [fileMenu addItemWithTitle:TL("Open Folder…") action:@selector(doOpenFolder:) keyEquivalent:@"O"];
+    mi.target = self;
     mi = [fileMenu addItemWithTitle:TL("New Task") action:@selector(doNew:) keyEquivalent:@"n"];
     mi.target = self;
     [fileMenu addItem:[NSMenuItem separatorItem]];
@@ -937,6 +1008,11 @@ static const int kRatioCount = 11;
     NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:TL("View")];
     mi = [viewMenu addItemWithTitle:TL("Fit to window") action:@selector(doFit:) keyEquivalent:@"f"];
     mi.target = self;
+    mi = [viewMenu addItemWithTitle:TL("Next image") action:@selector(doNextImage:) keyEquivalent:@"]"];
+    mi.target = self;
+    mi = [viewMenu addItemWithTitle:TL("Previous image") action:@selector(doPrevImage:) keyEquivalent:@"["];
+    mi.target = self;
+    [viewMenu addItem:[NSMenuItem separatorItem]];
     mi = [viewMenu addItemWithTitle:TL("Theme: Auto") action:@selector(menuTheme:) keyEquivalent:@""];
     mi.target = self;
     mi.tag = QW_THEME_AUTO;
@@ -991,12 +1067,18 @@ static const int kRatioCount = 11;
     [_win setFrameAutosaveName:@"QuadWarpNative"];
 
     NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1360, 840)];
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     _win.contentView = root;
+    _rootView = root;
 
     // top toolbar
     _toolbar = [[NSView alloc] initWithFrame:NSMakeRect(0, 796, 1360, 44)];
     _toolbar.wantsLayer = YES;
     _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    _rootView.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    _listPane.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    [_table reloadData];   // row colours come from the palette
     [root addSubview:_toolbar];
 
     _btnOpen = mkButton(TL("Open"), self, @selector(doOpen:));
@@ -1044,8 +1126,38 @@ static const int kRatioCount = 11;
     _canvas.onPtsChanged = ^{ [weakSelf pointsChanged]; };
     _canvas.onHint = ^(NSString* m) { [weakSelf setStatus:m]; };
     _canvas.sizeProvider = ^{ return [weakSelf outSize]; };
-    _canvas.onOpenFile = ^(NSString* p) { [weakSelf loadPath:p]; };
+    _canvas.onOpenFiles = ^(NSArray<NSString*>* p) { [weakSelf openInputs:p]; };
     _canvas.onReturn = ^{ [weakSelf doWarp:nil]; };
+
+    // batch list on the left (hidden while there is only one image)
+    _files = [NSMutableArray array];
+    _doneIdx = [NSMutableIndexSet indexSet];
+    _selIdx = -1;
+    _listPane = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 26, 208, 770)];
+    _listPane.hasVerticalScroller = YES;
+    _listPane.drawsBackground = NO;
+    _listPane.borderType = NSNoBorder;
+    _listPane.hidden = YES;
+    _listPane.wantsLayer = YES;
+    _listPane.drawsBackground = NO;
+    _listPane.backgroundColor = [NSColor clearColor];
+    _listPane.contentView.drawsBackground = NO;   // let the layer colour show through
+    _listPane.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    [root addSubview:_listPane];
+    _table = [[NSTableView alloc] initWithFrame:_listPane.bounds];
+    NSTableColumn* tc = [[NSTableColumn alloc] initWithIdentifier:@"file"];
+    tc.width = 190;
+    [_table addTableColumn:tc];
+    _table.headerView = nil;
+    _table.rowHeight = 22;
+    _table.backgroundColor = [NSColor clearColor];
+    _table.gridStyleMask = 0;
+    _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
+    _table.style = NSTableViewStylePlain;
+    _table.allowsMultipleSelection = NO;
+    _table.dataSource = self;
+    _table.delegate = self;
+    _listPane.documentView = _table;
 
     // preview panel
     _panel = [[NSView alloc] initWithFrame:NSMakeRect(904, 26, 336, 770)];
@@ -1101,6 +1213,9 @@ static BOOL systemPrefersDark(void) {
     _win.appearance = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua
                                                           : NSAppearanceNameAqua)];
     _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    _rootView.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    _listPane.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    [_table reloadData];   // row colours come from the palette
     _panel.layer.backgroundColor = COL(qwColors().panelBg).CGColor;
     _status.textColor = COL(qwColors().muted);
     _prevCap.textColor = COL(qwColors().panelText);
@@ -1177,7 +1292,9 @@ static BOOL systemPrefersDark(void) {
     NSSize sz = _win.contentView.bounds.size;
     _toolbar.frame = NSMakeRect(0, sz.height - 44, sz.width, 44);
     CGFloat panelW = _panel.hidden ? 0 : 336;
-    _canvas.frame = NSMakeRect(0, 26, sz.width - panelW, sz.height - 44 - 26);
+    CGFloat listW = _listPane.hidden ? 0 : 208;
+    _listPane.frame = NSMakeRect(0, 26, listW, sz.height - 44 - 26);
+    _canvas.frame = NSMakeRect(listW, 26, sz.width - panelW - listW, sz.height - 44 - 26);
     _panel.frame = NSMakeRect(sz.width - panelW, 26, panelW, sz.height - 44 - 26);
     CGFloat panelH = sz.height - 44 - 26;
     _preview.frame = NSMakeRect(12, 40, panelW - 24, panelH - 40 - 40);
@@ -1237,14 +1354,121 @@ static BOOL systemPrefersDark(void) {
 // -- status
 - (void)setStatus:(NSString*)msg { if (msg.length) _status.stringValue = msg; }
 
+// -- batch list
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)t {
+    return (NSInteger)_files.count;
+}
+
+- (NSView*)tableView:(NSTableView*)t viewForTableColumn:(NSTableColumn*)c row:(NSInteger)row {
+    NSTableCellView* cell = [t makeViewWithIdentifier:@"file" owner:self];
+    if (!cell) {
+        cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 190, 22)];
+        cell.identifier = @"file";
+        NSTextField* tf = [NSTextField labelWithString:@""];
+        tf.tag = 1;
+        tf.font = [NSFont systemFontOfSize:12];
+        tf.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        tf.frame = NSMakeRect(4, 2, 178, 18);
+        tf.autoresizingMask = NSViewWidthSizable;
+        [cell addSubview:tf];
+    }
+    NSTextField* tf = (NSTextField*)[cell viewWithTag:1];
+    const BOOL done = [_doneIdx containsIndex:(NSUInteger)row];
+    NSString* name = _files[(NSUInteger)row].lastPathComponent;
+    tf.stringValue = done ? [NSString stringWithFormat:@"✓ %@", name] : name;
+    // the list sits on the window background, not on the dark canvas
+    tf.textColor = done ? COL(qwColors().muted) : COL(qwColors().btnText);
+    return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)n {
+    if (_loadingRow) return;
+    const NSInteger row = _table.selectedRow;
+    if (row >= 0 && row < (NSInteger)_files.count) [self loadIndex:row];
+}
+
+// Paths may be images or folders: expand, then either load one image or start a batch
+- (void)openInputs:(NSArray*)items {
+    std::vector<std::string> in, out;
+    for (id it in items) {
+        NSString* path = [it isKindOfClass:[NSURL class]] ? [(NSURL*)it path] : (NSString*)it;
+        if (path.length) in.push_back(path.fileSystemRepresentation);
+    }
+    if (!qwCollectImages(in, out)) {
+        [self setStatus:TL("That selection has no images")];
+        return;
+    }
+    [_files removeAllObjects];
+    [_doneIdx removeAllIndexes];
+    for (const std::string& f : out)
+        [_files addObject:[NSString stringWithUTF8String:f.c_str()]];
+    _listPane.hidden = (_files.count < 2);
+    [_table reloadData];
+    [self layoutAll];
+    [self loadIndex:0];
+}
+
+- (void)loadIndex:(NSInteger)i {
+    if (i < 0 || i >= (NSInteger)_files.count) return;
+    _selIdx = i;
+    _loadingRow = YES;
+    [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)i] byExtendingSelection:NO];
+    [_table scrollRowToVisible:i];
+    _loadingRow = NO;
+    [self loadPath:_files[(NSUInteger)i]];
+    [_win makeFirstResponder:_canvas];
+    if (_files.count > 1) {
+        [self setStatus:[NSString stringWithFormat:TL("Image %ld of %lu: %@"), (long)(i + 1),
+                                                  (unsigned long)_files.count,
+                                                  _files[(NSUInteger)i].lastPathComponent]];
+    }
+}
+
+- (void)stepImage:(BOOL)forward {
+    const NSInteger n = (NSInteger)_files.count;
+    if (n < 2) return;
+    for (NSInteger k = 1; k < n; k++) {
+        NSInteger i = forward ? (_selIdx + k) % n : (_selIdx - k + n * 2) % n;
+        if (![_doneIdx containsIndex:(NSUInteger)i]) { [self loadIndex:i]; return; }
+    }
+    [self setStatus:forward ? TL("This is the last image") : TL("This is the first image")];
+}
+
+- (void)doNextImage:(id)sender { [self stepImage:YES]; }
+- (void)doPrevImage:(id)sender { [self stepImage:NO]; }
+
+// After a successful save: tick the row, then move on to the next one still to do
+- (void)batchAdvance {
+    if (_files.count == 0 || _selIdx < 0) return;
+    [_doneIdx addIndex:(NSUInteger)_selIdx];
+    [_table reloadData];
+    for (NSInteger i = _selIdx + 1; i < (NSInteger)_files.count; i++) {
+        if (![_doneIdx containsIndex:(NSUInteger)i]) { [self loadIndex:i]; return; }
+    }
+    [self setStatus:[NSString stringWithFormat:TL("Done with the last image (%ld of %lu)"),
+                                              (long)(_selIdx + 1), (unsigned long)_files.count]];
+}
+
 // -- open / paste / new
 - (void)doOpen:(id)sender {
     NSOpenPanel* p = [NSOpenPanel openPanel];
     p.allowedContentTypes = @[ UTTypeImage ];
-    p.allowsMultipleSelection = NO;
-    p.message = TL("Choose Image");
+    p.allowsMultipleSelection = YES;
+    p.canChooseDirectories = YES;
+    p.message = TL("Choose one or more images, or a folder");
     [p beginSheetModalForWindow:_win completionHandler:^(NSModalResponse r) {
-        if (r == NSModalResponseOK && p.URL) [self loadPath:p.URL.path];
+        if (r == NSModalResponseOK && p.URLs.count) [self openInputs:p.URLs];
+    }];
+}
+
+- (void)doOpenFolder:(id)sender {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.canChooseFiles = NO;
+    p.canChooseDirectories = YES;
+    p.allowsMultipleSelection = YES;
+    p.message = TL("Choose a folder of images");
+    [p beginSheetModalForWindow:_win completionHandler:^(NSModalResponse r) {
+        if (r == NSModalResponseOK && p.URLs.count) [self openInputs:p.URLs];
     }];
 }
 
@@ -1562,8 +1786,17 @@ static BOOL systemPrefersDark(void) {
                                          parent:_win
                                         onSaved:^(NSString* dir) {
                                             QWController* s2 = weakSelf;
-                                            if (s2) s2->_lastDir = dir;
+                                            if (!s2) return;
+                                            s2->_lastDir = dir;
+                                            [s2 batchAdvance];
                                         }];
+    if (_files.count > 1) {
+        NSString* folder = _srcPath.length ? _srcPath.stringByDeletingLastPathComponent : _lastDir;
+        if (!folder.length) folder = NSHomeDirectory();
+        NSString* name = [NSString stringWithFormat:@"%@%@.%s", _outBase, TL("_rectified"),
+                                                    qwFormatExt(qwSaveFormatFor(_srcPath.fileSystemRepresentation))];
+        _result.autoPath = [folder stringByAppendingPathComponent:name];
+    }
     [_result present];
 }
 @end

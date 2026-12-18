@@ -30,6 +30,22 @@ const Entry kTable[] = {
     {"A4 portrait", "A4 竖"},
     {"A4 landscape", "A4 横"},
 
+    // ---- batch list ----
+    {"All in folder", "整夹导入"},
+    {"No images in that selection", "选中的内容里没有图片"},
+    {"That selection has no images", "选中的内容里没有图片"},
+    {"That folder has no images", "这个文件夹里没有图片"},
+    {"No such image in the list", "清单里没有这一张"},
+    {"No images loaded", "还没载入图片"},
+    {"This is the first image", "已经是第一张了"},
+    {"This is the last image", "已经是最后一张了"},
+    {"Image %d of %d: %s", "第 %d/%d 张：%s"},
+    {"Done with the last image (%d of %d)", "最后一张处理完了（%d/%d）"},
+    {"%d of %d done", "已完成 %d/%d"},
+    {"Open folder…", "打开文件夹…"},
+    {"Next image", "下一张"},
+    {"Previous image", "上一张"},
+
     // ---- status bar ----
     {"New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard",
      "新任务：Ctrl+O 打开图片，Ctrl+V 粘贴剪贴板图片"},

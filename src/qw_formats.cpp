@@ -3,9 +3,13 @@
 // actually read and write (ImageIO on macOS, stb on Windows/Linux).
 #include "qw_io.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace {
 
@@ -75,4 +79,31 @@ int qwSaveFormatFor(const char* sourcePath) {
     const int fmt = qwFormatFromPath(sourcePath);
     if (fmt != QW_FMT_UNKNOWN && qwFormatCanWrite(fmt)) return fmt;
     return QW_FMT_PNG;
+}
+
+bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> result;
+    for (const std::string& in : inputs) {
+        std::error_code ec;
+        fs::path p = fs::u8path(in);
+        if (fs::is_directory(p, ec)) {
+            std::vector<std::string> found;
+            for (fs::directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                std::error_code ec2;
+                if (it->is_directory(ec2)) continue;
+                const std::string name = it->path().u8string();
+                if (qwFormatFromPath(name.c_str()) != QW_FMT_UNKNOWN) found.push_back(name);
+            }
+            std::sort(found.begin(), found.end());
+            result.insert(result.end(), found.begin(), found.end());
+        } else if (qwFormatFromPath(in.c_str()) != QW_FMT_UNKNOWN) {
+            result.push_back(in);
+        }
+    }
+    out.clear();
+    for (const std::string& f : result)
+        if (std::find(out.begin(), out.end(), f) == out.end()) out.push_back(f);
+    return !out.empty();
 }

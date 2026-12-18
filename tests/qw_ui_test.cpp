@@ -81,6 +81,49 @@ static void runPass(const char* sample, const char* label, const char* suffix) {
     check(!ui.hasImage() && ui.pointCount() == 0, "new task leaves a clean state");
 }
 
+// Batch: a whole folder becomes a list, saving one auto-advances to the next.
+static void batchPass(const char* sample) {
+    printf("\n-- batch --\n");
+    fs::path dir = fs::temp_directory_path() / "qw_batch_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    for (int i = 1; i <= 3; i++) {
+        fs::path dst = dir / ("page" + std::to_string(i) + ".png");
+        fs::copy_file(fs::u8path(sample), dst, fs::copy_options::overwrite_existing, ec);
+    }
+    // a folder drop plus one of its files must not duplicate
+    std::vector<std::string> in{dir.u8string(), (dir / "page2.png").u8string()};
+    std::vector<std::string> out;
+    check(qwCollectImages(in, out) && out.size() == 3, "folder expands to three images, no duplicates");
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.openFolder(dir.u8string().c_str(), err), "folder opens");
+    check(ui.listCount() == 3, "list holds three images");
+    check(ui.listSel() == 0, "starts on the first image");
+    check(ui.hasImage(), "first image is loaded");
+    check(ui.sidebarVisible(), "sidebar shows for a batch");
+
+    const float pts[4][2] = {{220, 240}, {700, 200}, {740, 700}, {180, 720}};
+    for (auto& p : pts) {
+        ui.mouseDown(p[0], p[1], false, false);
+        ui.mouseUp(p[0], p[1]);
+    }
+    std::string saved;
+    check(ui.applyWarp(saved, err), "first image warps");
+    check(ui.listDone(0), "first image is ticked off");
+    check(ui.listSel() == 1, "saving moves on to the next image");
+    check(!ui.listDone(1), "the second image is still to do");
+
+    // stepping back and forth stays inside the list
+    check(ui.selectPrev(err) && ui.listSel() == 0, "previous image steps back");
+    check(ui.selectPrev(err) || ui.listSel() == 0, "previous stops at the first image");
+
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         printf("usage: qw_ui_test <sample image>\n");
@@ -98,6 +141,7 @@ int main(int argc, char** argv) {
     qwSetLanguage(QW_LANG_EN);
     runPass(sample, "English UI", "_rectified");
     qwSetLanguage(QW_LANG_ZH);
+    batchPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     return gFails == 0 ? 0 : 1;

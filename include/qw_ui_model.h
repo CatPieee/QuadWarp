@@ -78,6 +78,19 @@ public:
     bool hasImage() const { return _src.ok(); }
     int pointCount() const { return (int)_pts.size(); }
 
+    // -- a list of images to work through (multi-select, or a whole folder)
+    bool openList(const std::vector<std::string>& paths, std::string& err);
+    bool openFolder(const std::string& dirUtf8, std::string& err);
+    int listCount() const { return (int)_list.size(); }
+    std::string listName(int i) const;
+    bool listDone(int i) const;
+    int listSel() const { return _listSel; }
+    bool selectIndex(int i, std::string& err);
+    bool selectNext(std::string& err);
+    bool selectPrev(std::string& err);
+    bool sidebarVisible() const { return _list.size() > 1; }
+    float sidebarWidth() const { return sidebarVisible() ? 208.f : 0.f; }
+
     // -- events
     void mouseMove(float x, float y);
     void mouseDown(float x, float y, bool right, bool alt);
@@ -95,6 +108,7 @@ public:
     void chooserRefresh();
     void chooserAccept();
     void chooserDraw(std::vector<QwCmd>& out);
+    void chooserOpenFolder();         // take every image in the current folder
     bool chooserActive() const { return _chOpen; }
 
     int takeRequest();
@@ -123,6 +137,10 @@ private:
 
     void setStatus(std::string s);
     bool quad(float q[8]) const;
+    void drawSidebar(std::vector<QwCmd>& out);
+    int listRowAt(float x, float y) const;
+    void revealRow(int i);
+    void advanceAfterSave();
 
     Img _src;              // source image
     Img _prevSrc;          // downscaled source for the preview
@@ -130,6 +148,12 @@ private:
     std::string _path;     // source path, empty when the image came from the clipboard
     std::string _outBase;  // export name without extension
     std::string _status;
+
+    std::vector<std::string> _list;   // batch: files to work through, in list order
+    std::vector<char> _listDone;
+    int _listSel = -1;
+    float _listScroll = 0;
+    QwRect _rList;
 
     std::vector<QwPt> _pts;
     int _sel = -1, _drag = -1;      // -1 none, -2 panning the view
@@ -157,7 +181,7 @@ private:
     std::vector<bool> _chDirFlag;
     int _chSel = -1;
     float _chScroll = 0;
-    QwRect _chPanel, _chList, _chUp, _chOpenBtn, _chCancel;
+    QwRect _chPanel, _chList, _chUp, _chAll, _chOpenBtn, _chCancel;
 
     MeasureFn _measure = nullptr;
     void* _mctx = nullptr;

@@ -165,3 +165,15 @@ A few seconds later you have a fresh `QuadWarp.app`. The algorithm lives in
 `qw_core.cpp`, the macOS window in `qw_ui.mm`, the shared UI logic in `qw_ui_model.cpp`.
 After changing the algorithm, run the regression test (see
 [`internals.md`](internals.md)).
+
+## Batch
+
+Open several images at once, or a whole folder. The list appears on the left; each row is one
+file, the current one is highlighted, and saved ones get a tick.
+
+- Saving in a batch writes next to the source as `<name>_rectified.<ext>` and loads the next
+  unfinished image automatically, so the only work per page is four clicks and Return.
+- A single image behaves exactly as before: list hidden, save dialog shown.
+- Step through by hand with `Cmd+]` / `Cmd+[` (macOS) or `Ctrl+Right` / `Ctrl+Left`.
+- Folders can also be dropped on the window, and on Linux the built-in picker has an
+  "All in folder" button.

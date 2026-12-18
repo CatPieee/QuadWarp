@@ -27,6 +27,10 @@ enum QwFormat {
     QW_FMT_COUNT
 };
 
+// Expand a mix of image files and folders into a flat list of images: folders contribute
+// their images (one level, name order), duplicates are dropped, input order is kept.
+bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out);
+
 // Extension (no dot) -> format, case-insensitive; QW_FMT_UNKNOWN when the name has none.
 int qwFormatFromPath(const char* path);
 // Format -> canonical extension ("png", "jpg", ...), "" for unknown.

@@ -435,6 +435,12 @@ int main(int argc, char** argv) {
                 case KeyPress: {
                     KeySym ks = XLookupKeysym(&ev.xkey, 0);
                     bool ctrl = (ev.xkey.state & ControlMask) != 0;
+                    if (ctrl && (ks == XK_Right || ks == XK_Left)) {   // step through the batch
+                        std::string err;
+                        const bool ok = (ks == XK_Right) ? ui.selectNext(err) : ui.selectPrev(err);
+                        if (!ok && !err.empty()) ui.note(err);
+                        break;
+                    }
                     int k = mapKey(ks);
                     if (k) ui.key(k, ctrl);
                     break;

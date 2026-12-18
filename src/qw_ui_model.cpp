@@ -68,8 +68,10 @@ void QwUi::resize(int w, int h) {
 
 void QwUi::layout() {
     float panelW = clampf(_w * 0.30f, 260.f, 380.f);
+    const float listW = sidebarWidth();
+    _rList   = {0, kToolbarH, listW, _h - kToolbarH - kStatusH};
     _rPanel  = {_w - panelW, kToolbarH, panelW, _h - kToolbarH - kStatusH};
-    _rCanvas = {0, kToolbarH, _w - panelW, _h - kToolbarH - kStatusH};
+    _rCanvas = {listW, kToolbarH, _w - panelW - listW, _h - kToolbarH - kStatusH};
 
     struct { QwRect* r; const char* label; } btns[] = {
         {&_rOpen, T("Open")}, {&_rPaste, T("Paste")}, {&_rNew, T("New")}, {&_rDetect, T("Detect")},
@@ -145,6 +147,111 @@ bool QwUi::loadFile(const char* pathUtf8, std::string& err) {
     std::string base = pathToUtf8(p.stem());
     setImage(std::move(img), base.empty() ? T("image") : base, pathUtf8);
     return true;
+}
+
+bool isImageName(const std::string& n) {
+    const int fmt = qwFormatFromPath(n.c_str());
+    return fmt != QW_FMT_UNKNOWN && qwFormatCanRead(fmt);
+}
+
+
+// ---------------------------------------------------------------- batch list
+
+std::string QwUi::listName(int i) const {
+    if (i < 0 || i >= (int)_list.size()) return std::string();
+    return pathToUtf8(pathFromUtf8(_list[i]).filename());
+}
+
+bool QwUi::listDone(int i) const {
+    return i >= 0 && i < (int)_listDone.size() && _listDone[i] != 0;
+}
+
+void QwUi::revealRow(int i) {
+    const float rowH = 26.f;
+    const float top = _rList.y + 34.f;
+    const float viewH = std::max(rowH, _rList.h - 34.f - 8.f);
+    float y = i * rowH;
+    if (y < _listScroll) _listScroll = y;
+    if (y + rowH > _listScroll + viewH) _listScroll = y + rowH - viewH;
+    const float maxScroll = std::max(0.f, (float)_list.size() * rowH - viewH);
+    _listScroll = clampf(_listScroll, 0.f, maxScroll);
+}
+
+bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
+    if (paths.empty()) { err = T("No images in that selection"); return false; }
+    _list = paths;
+    _listDone.assign(paths.size(), 0);
+    _listSel = -1;
+    _listScroll = 0;
+    layout();
+    // Start on the first one; batch work always begins at the top of the list
+    return selectIndex(0, err);
+}
+
+bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path dir = pathFromUtf8(dirUtf8);
+    std::vector<std::string> found;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code ec2;
+        if (it->is_directory(ec2)) continue;
+        const std::string name = pathToUtf8(it->path());
+        if (!isImageName(name)) continue;
+        found.push_back(name);
+    }
+    if (found.empty()) { err = T("That folder has no images"); return false; }
+    std::sort(found.begin(), found.end());
+    return openList(found, err);
+}
+
+bool QwUi::selectIndex(int i, std::string& err) {
+    if (i < 0 || i >= (int)_list.size()) { err = T("No such image in the list"); return false; }
+    if (i == _listSel && _src.ok()) return true;
+    if (!loadFile(_list[i].c_str(), err)) return false;
+    _listSel = i;
+    revealRow(i);
+    char msg[512];
+    snprintf(msg, sizeof msg, T("Image %d of %d: %s"), i + 1, (int)_list.size(),
+             listName(i).c_str());
+    setStatus(msg);
+    _dirty = true;
+    return true;
+}
+
+bool QwUi::selectNext(std::string& err) {
+    const int n = (int)_list.size();
+    if (n == 0) { err = T("No images loaded"); return false; }
+    for (int i = _listSel + 1; i < n; i++)
+        if (!listDone(i)) return selectIndex(i, err);
+    for (int i = 0; i < n; i++)            // nothing left: wrap to the first unprocessed one
+        if (!listDone(i)) return selectIndex(i, err);
+    if (_listSel + 1 < n) return selectIndex(_listSel + 1, err);
+    err = T("This is the last image");
+    return false;
+}
+
+bool QwUi::selectPrev(std::string& err) {
+    const int n = (int)_list.size();
+    if (n == 0) { err = T("No images loaded"); return false; }
+    if (_listSel <= 0) { err = T("This is the first image"); return false; }
+    return selectIndex(_listSel - 1, err);
+}
+
+void QwUi::advanceAfterSave() {
+    if (_list.empty()) return;
+    if (_listSel >= 0 && _listSel < (int)_listDone.size()) _listDone[_listSel] = 1;
+    std::string err;
+    for (int i = _listSel + 1; i < (int)_list.size(); i++) {
+        if (listDone(i)) continue;
+        if (selectIndex(i, err)) return;
+    }
+    // Last one: stay put and say so
+    char msg[256];
+    snprintf(msg, sizeof msg, T("Done with the last image (%d of %d)"), _listSel + 1,
+             (int)_list.size());
+    setStatus(msg);
+    _dirty = true;
 }
 
 void QwUi::setImage(Img&& img, const std::string& outBase, const std::string& fromPath) {
@@ -331,6 +438,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), p.c_str(), ow, oh);
     setStatus(msg);
     _dirty = true;
+    if (_list.size() > 1) advanceAfterSave();   // batch: straight on to the next image
     return true;
 }
 
@@ -374,6 +482,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         }
         if (_chCancel.has(x, y)) { chooserClose(); return; }
         if (_chOpenBtn.has(x, y)) { chooserAccept(); return; }
+        if (_chAll.has(x, y)) { chooserOpenFolder(); return; }
         if (_chList.has(x, y)) {
             int idx = (int)((y - _chList.y + _chScroll) / 26.f);
             if (idx >= 0 && idx < (int)_chName.size()) {
@@ -403,6 +512,14 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         else if (_rRatio.has(x, y)) _pressBtn = 7;
         else if (_rLang.has(x, y)) _pressBtn = 8;
         else if (_rTheme.has(x, y)) _pressBtn = 9;
+        return;
+    }
+    if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
+        const int row = listRowAt(x, y);
+        if (row >= 0) {
+            std::string err;
+            if (!selectIndex(row, err)) setStatus(err);
+        }
         return;
     }
     if (!_src.ok()) return;
@@ -535,7 +652,67 @@ void QwUi::mouseUp(float x, float y) {
     _dirty = true;
 }
 
+int QwUi::listRowAt(float x, float y) const {
+    if (!sidebarVisible() || !_rList.has(x, y)) return -1;
+    const float top = _rList.y + 34.f;
+    if (y < top) return -1;
+    const int row = (int)((y - top + _listScroll) / 26.f);
+    return (row >= 0 && row < (int)_list.size()) ? row : -1;
+}
+
+void QwUi::drawSidebar(std::vector<QwCmd>& out) {
+    if (!sidebarVisible()) return;
+    auto rect = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd q; q.kind = QW_RECT; q.x = x; q.y = y; q.w = w; q.h = h; q.color = c;
+        out.push_back(q);
+    };
+    auto text = [&](float x, float y, const char* s, float size, uint32_t c, int align) {
+        QwCmd q; q.kind = QW_TEXT; q.x = x; q.y = y; q.size = size; q.color = c;
+        q.text = s; q.align = align; out.push_back(q);
+    };
+    // cloned: rect() would do, but a thin outline reads as a panel edge on both themes
+    rect(_rList.x, _rList.y, _rList.w, _rList.h, C().panelBg);
+    QwCmd line; line.kind = QW_RECT;
+    line.x = _rList.x + _rList.w - 1; line.y = _rList.y;
+    line.w = 1; line.h = _rList.h; line.color = C().panelEdge;
+    out.push_back(line);
+
+    int doneCount = 0;
+    for (int i = 0; i < (int)_list.size(); i++) doneCount += listDone(i) ? 1 : 0;
+    char head[128];
+    snprintf(head, sizeof head, T("%d of %d done"), doneCount, (int)_list.size());
+    text(_rList.x + 12, _rList.y + 10, head, 11.5f, C().panelSub, 0);
+
+    const float top = _rList.y + 34.f;
+    const float rowH = 26.f;
+    const float bottom = _rList.y + _rList.h - 6.f;
+    for (int i = 0; i < (int)_list.size(); i++) {
+        float y = top + i * rowH - _listScroll;
+        if (y + rowH < top || y > bottom) continue;
+        const bool cur = (i == _listSel);
+        if (cur) rect(_rList.x + 6, y, _rList.w - 12, rowH - 2, C().chooserRow);
+        char mark[8];
+        snprintf(mark, sizeof mark, "%d", i + 1);
+        text(_rList.x + 12, y + 6, mark, 11.f, cur ? C().ring : C().panelSub, 0);
+        std::string name = listName(i);
+        // keep the file name inside the column: shorten the middle of very long names
+        while (name.size() > 4 && textW(name.c_str(), 12) > _rList.w - 62) {
+            const size_t cut = name.size() / 2;
+            name = name.substr(0, cut - 1) + "..." + name.substr(cut + 1);
+        }
+        text(_rList.x + 34, y + 5, name.c_str(), 12, cur ? C().ring : C().panelText, 0);
+        if (listDone(i)) text(_rList.x + _rList.w - 22, y + 5, "v", 12, C().accent, 0);
+    }
+}
+
 void QwUi::wheel(float dy, float x, float y) {
+    if (sidebarVisible() && _rList.has(x, y)) {
+        const float viewH = std::max(26.f, _rList.h - 34.f - 8.f);
+        const float maxScroll = std::max(0.f, (float)_list.size() * 26.f - viewH);
+        _listScroll = clampf(_listScroll - dy * 40.f, 0.f, maxScroll);
+        _dirty = true;
+        return;
+    }
     if (_chOpen) {
         _chScroll = clampf(_chScroll - dy * 26.f, 0.f,
                            std::max(0.f, (float)_chName.size() * 26.f - _chList.h));
@@ -733,15 +910,12 @@ void QwUi::build(std::vector<QwCmd>& out) {
     rect(0, (float)_h - kStatusH, (float)_w, 1, C().hair);
     text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, C().muted, 0);
 
+    drawSidebar(out);
     if (_chOpen) chooserDraw(out);
 }
 
 // ---------------------------------------------------------------- built-in file picker
 
-static bool isImageName(const std::string& n) {
-    const int fmt = qwFormatFromPath(n.c_str());
-    return fmt != QW_FMT_UNKNOWN && qwFormatCanRead(fmt);
-}
 
 void QwUi::chooserOpen() {
     namespace fs = std::filesystem;
@@ -808,6 +982,13 @@ void QwUi::chooserAccept() {
     _chOpen = false;
 }
 
+void QwUi::chooserOpenFolder() {
+    std::string err;
+    if (!openFolder(_chDir, err)) { note(err); return; }
+    _chOpen = false;
+    _dirty = true;
+}
+
 void QwUi::chooserDraw(std::vector<QwCmd>& out) {
     auto rect = [&](float x, float y, float w, float h, uint32_t c) {
         QwCmd q; q.kind = QW_RECT; q.x = x; q.y = y; q.w = w; q.h = h; q.color = c;
@@ -836,6 +1017,7 @@ void QwUi::chooserDraw(std::vector<QwCmd>& out) {
 
     float btnH = 26, py = _chPanel.y + _chPanel.h - 12 - btnH;
     _chUp = {_chPanel.x + 16, py, 12 + textW(T("Up"), 12) + 14, btnH};
+    _chAll = {_chUp.x + _chUp.w + 8, py, 12 + textW(T("All in folder"), 12) + 14, btnH};
     float openW = 12 + textW(T("Open"), 12) + 14;
     float cancelW = 12 + textW(T("Cancel"), 12) + 14;
     _chOpenBtn = {_chPanel.x + _chPanel.w - 16 - openW - 8 - cancelW, py, openW, btnH};
@@ -860,6 +1042,8 @@ void QwUi::chooserDraw(std::vector<QwCmd>& out) {
 
     text(_chUp.x + _chUp.w * 0.5f, _chUp.y + 5, T("Up"), 12, C().chooserText, 1);
     frame(_chUp.x, _chUp.y, _chUp.w, _chUp.h, C().btnBorder);
+    text(_chAll.x + _chAll.w * 0.5f, _chAll.y + 5, T("All in folder"), 12, C().chooserText, 1);
+    frame(_chAll.x, _chAll.y, _chAll.w, _chAll.h, C().btnBorder);
     text(_chOpenBtn.x + _chOpenBtn.w * 0.5f, _chOpenBtn.y + 5, T("Open"), 12, 0xFFFFFFFF, 1);  // on the accent fill
     rect(_chOpenBtn.x, _chOpenBtn.y, _chOpenBtn.w, _chOpenBtn.h, C().accent);
     text(_chCancel.x + _chCancel.w * 0.5f, _chCancel.y + 5, T("Cancel"), 12, C().chooserText, 1);

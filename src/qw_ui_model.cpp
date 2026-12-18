@@ -570,15 +570,6 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         else if (_rTheme.has(x, y)) _pressBtn = 9;
         return;
     }
-    if (loupeVisible()) {   // only its grip corner drags, so a corner underneath is still clickable
-        const QwRect lb = loupeRect();
-        if (x >= lb.x && y >= lb.y && x <= lb.x + 26 && y <= lb.y + 26) {
-            _drag = -3;
-            _dragX = x - lb.x;
-            _dragY = y - lb.y;
-            return;
-        }
-    }
     if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
         const int row = listRowAt(x, y);
         if (row >= 0) {
@@ -595,6 +586,15 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         _dragX = x;
         _dragY = y;
         return;
+    }
+    if (loupeVisible()) {   // its grip corner, checked after the corners so a point always wins
+        const QwRect lb = loupeRect();
+        if (x >= lb.x && y >= lb.y && x <= lb.x + 26 && y <= lb.y + 26 && hitPoint(x, y) < 0) {
+            _drag = -3;
+            _dragX = x - lb.x;
+            _dragY = y - lb.y;
+            return;
+        }
     }
     int idx = hitPoint(x, y);
     if (idx >= 0) {

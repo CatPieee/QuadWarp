@@ -47,21 +47,27 @@
 
 ## 编译
 
-需要 macOS 11+ 与 Xcode 命令行工具，无第三方依赖：
+需要 macOS 11+ 与 Xcode 命令行工具（`clang++`），不需要安装任何第三方库。
+
+用 CMake（推荐）：
 
 ```bash
-bash 源码-cpp/build.sh
+cmake -S 源码-cpp -B build
+cmake --build build -j
+open build/QuadWarp.app
 ```
 
-几秒钟后在上层目录得到 `四点校正-原生版.app`（自动 ad-hoc 签名，双击即用）。
-
+产物是 `build/QuadWarp.app`（通用二进制 arm64 + x86_64，自动 ad-hoc 签名，双击即用）。
 算法回归测试：
 
 ```bash
-cd 源码-cpp
-clang++ -std=c++17 -O2 -fobjc-arc -I. -o /tmp/qwtest qw_core.cpp qw_io.mm qw_test.mm \
-    -framework Foundation -framework ImageIO -framework CoreGraphics
-/tmp/qwtest ../示例/原图-斜拍.jpg
+ctest --test-dir build --output-on-failure
+```
+
+或者用仓库里的一键脚本（产物是中文名的 `四点校正-原生版.app`，放在项目根目录）：
+
+```bash
+bash 源码-cpp/build.sh
 ```
 
 ## 目录结构
@@ -71,7 +77,10 @@ clang++ -std=c++17 -O2 -fobjc-arc -I. -o /tmp/qwtest qw_core.cpp qw_io.mm qw_tes
 源码-cpp/qw_io.h/.mm      图像读写：ImageIO 解码（HEIC/TIFF/WebP，按 EXIF 转正）、PNG/JPEG 编码
 源码-cpp/qw_ui.mm         AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
 源码-cpp/qw_test.mm       算法回归测试
-源码-cpp/build.sh         一键编译打包
+源码-cpp/CMakeLists.txt   CMake 构建（通用二进制、图标、Info.plist、ad-hoc 签名、ctest）
+源码-cpp/Info.plist.in    App 的 Info.plist 模板
+源码-cpp/build.sh         一键编译打包脚本（不装 CMake 也能用）
+源码-cpp/app.icns         图标
 示例/                     一张输入样张、它的校正结果、一张界面截图
 ```
 
@@ -84,3 +93,7 @@ clang++ -std=c++17 -O2 -fobjc-arc -I. -o /tmp/qwtest qw_core.cpp qw_io.mm qw_tes
 3. **精修**：四条边沿法线找梯度峰值，每条边 40 个点做 Huber 加权拟合，四线求交得到角点
 
 把握低于 0.4 时直接清空点位让人手点，不硬给一个错的框。
+
+## 许可证
+
+[MIT](LICENSE)。

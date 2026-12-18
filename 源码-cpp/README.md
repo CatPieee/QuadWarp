@@ -10,12 +10,22 @@ Python 版的 C++ 重写。不依赖 Qt、不依赖 OpenCV、不打包 Python �
 
 ## 编译
 
+需要 macOS 11+ 与 Xcode 命令行工具（`clang++`），不需要任何第三方库。
+
+用 CMake：
+
+```bash
+cmake -S . -B build
+cmake --build build -j
+open build/QuadWarp.app          # 产物（通用二进制，已 ad-hoc 签名）
+ctest --test-dir build           # 算法回归测试
+```
+
+或者用一键脚本（产物是上层目录的 `四点校正-原生版.app`）：
+
 ```bash
 bash build.sh
 ```
-
-脚本会编译并把产物组装成上层目录的 `四点校正-原生版.app`，同时做 ad-hoc 签名。
-需要 Xcode 命令行工具（`clang++`），不需要安装任何第三方库。
 
 ## 文件结构
 
@@ -25,7 +35,9 @@ bash build.sh
 | `qw_io.h / qw_io.mm` | 图像读写：ImageIO 解码（支持 HEIC/TIFF/WebP，自动按 EXIF 转正）、PNG/JPEG 编码 |
 | `qw_ui.mm` | AppKit 界面：画布（缩放/平移/拖点/放大镜/拖入文件）、工具条、实时预览面板、结果窗口、菜单与快捷键 |
 | `qw_test.mm` | 算法回归测试（见下） |
-| `build.sh` | 一键编译打包 |
+| `CMakeLists.txt` | CMake 构建：通用二进制、图标、Info.plist、ad-hoc 签名、ctest |
+| `Info.plist.in` | App 的 Info.plist 模板 |
+| `build.sh` | 一键编译打包脚本（不装 CMake 也能用） |
 
 ## 和 Python 版的对应关系
 

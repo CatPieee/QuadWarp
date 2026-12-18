@@ -1,6 +1,69 @@
+# 注意：.github/ 必须提交。GitHub Actions 只运行仓库里的工作流文件，
+# 一旦被忽略，CI 和发版打包就全部失效。
+
+# ---- 构建产物 ----
+build/
+build-*/
+out/
+dist/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+install_manifest.txt
+Makefile
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# macOS
 .DS_Store
 *.app/
-.obj/
-*.o
-build/
-dist/
+*.dSYM/
+*.dmg
+
+# Windows / Visual Studio
+.vs/
+Release/
+Debug/
+x64/
+x86/
+*.vcxproj
+*.vcxproj.*
+*.sln
+*.suo
+*.user
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
+*~
+.cache/
+compile_commands.json
+
+# ---- 运行产物 ----
+# QuadWarp 把结果写在原图旁边：原名_校正.png、原名_校正2.png……
+*_校正*.png
+*_校正*.jpg
+# 命令行批量处理的默认输出目录
+corrected/
+
+# ---- 临时文件 ----
+*.patch
+*.diff
+*.log
+*.tmp
+*.zip
+*.tar.gz

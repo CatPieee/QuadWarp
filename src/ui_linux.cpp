@@ -1,8 +1,9 @@
-// QuadWarp —— Linux 前端（X11 + FreeType，零第三方依赖，只用系统自带的库）
+// QuadWarp -- Linux front end (X11 + FreeType, no third-party dependencies, only what
+// every desktop already ships).
 //
-// 所有布局与交互逻辑都在 qw_ui_model 里，这里只做两件事：
-//   1. 把 X11 的鼠标/键盘/尺寸事件翻译成模型能懂的事件
-//   2. 把模型产出的绘制指令画到一个 32 位软件缓冲区，再一次 XPutImage 上屏
+// All layout and interaction logic lives in qw_ui_model; this file does two things:
+//   1. translate X11 mouse/keyboard/resize events into the model's events
+//   2. draw the model's commands into a 32-bit software buffer and XPutImage it in one go
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -39,7 +40,7 @@ struct Gfx {
     FT_Face face = nullptr;
 };
 
-// ---- 像素 ----
+// ---- pixels ----
 inline void blend(uint32_t* p, uint32_t c) {
     uint32_t a = c >> 24;
     if (a == 0) return;
@@ -78,7 +79,7 @@ void disc(Gfx& g, float cx, float cy, float r, uint32_t c) {
         uint32_t* row = g.fb.data() + (size_t)y * g.w;
         for (int x = x0; x < x1; ++x) {
             float d = std::hypot(x + 0.5f - cx, y + 0.5f - cy);
-            float a = std::min(1.f, std::max(0.f, r - d + 0.5f));   // 边缘一像素抗锯齿
+            float a = std::min(1.f, std::max(0.f, r - d + 0.5f));   // one-pixel edge antialiasing
             if (a <= 0) continue;
             uint32_t ca = (c & 0x00FFFFFFu) | ((uint32_t)((c >> 24) * a) << 24);
             blend(row + x, ca);
@@ -153,7 +154,7 @@ void blitImage(Gfx& g, const Img& img, float dx, float dy, float dw, float dh) {
     }
 }
 
-// ---- 文本 ----
+// ---- text ----
 int utf8Next(const char* s, unsigned int& cp) {
     const unsigned char* p = (const unsigned char*)s;
     if (!*p) { cp = 0; return 0; }
@@ -222,7 +223,7 @@ void drawText(Gfx& g, float x, float y, const char* s, float size, uint32_t colo
     }
 }
 
-// ---- 绘制指令执行 ----
+// ---- executing draw commands ----
 void render(Gfx& g, const std::vector<QwCmd>& cmds) {
     for (const QwCmd& c : cmds) {
         switch (c.kind) {
@@ -246,7 +247,7 @@ float measure(void* ctx, const char* s, float size) {
 
 bool initFont(Gfx& g) {
     if (FT_Init_FreeType(&g.ft) != 0) return false;
-    // 用 fontconfig 找一个支持中文的无衬线字体
+    // Ask fontconfig for a sans-serif font that has CJK coverage
     FcPattern* pat = FcNameParse((const FcChar8*)"sans-serif:lang=zh-cn");
     FcConfigSubstitute(nullptr, pat, FcMatchPattern);
     FcDefaultSubstitute(pat);
@@ -261,7 +262,7 @@ bool initFont(Gfx& g) {
     bool ok = false;
     if (file) ok = FT_New_Face(g.ft, (const char*)file, index, &g.face) == 0;
     if (!ok) {
-        // 退路：几个常见路径
+        // Fallback: a few well-known paths
         const char* fallbacks[] = {
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -319,7 +320,7 @@ int main(int argc, char** argv) {
     Gfx g;
     g.dpy = XOpenDisplay(nullptr);
     if (!g.dpy) {
-        fprintf(stderr, "打不开 X 显示（DISPLAY=%s）\n", getenv("DISPLAY") ? getenv("DISPLAY") : "(空)");
+        fprintf(stderr, "cannot open the X display (DISPLAY=%s)\n", getenv("DISPLAY") ? getenv("DISPLAY") : "(none)");
         return 1;
     }
     g.screen = DefaultScreen(g.dpy);
@@ -341,16 +342,16 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i)
         if (strcmp(argv[i], "--lang") == 0)
             qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);
-    setTitle(g.dpy, g.win, T("四点校正"));
+    setTitle(g.dpy, g.win, T("QuadWarp"));
     g.gc = XCreateGC(g.dpy, g.win, 0, nullptr);
     g.wmDelete = XInternAtom(g.dpy, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(g.dpy, g.win, &g.wmDelete, 1);
 
-    if (!initFont(g)) fprintf(stderr, T("警告：没找到可用字体，界面文字会缺失\n"));
+    if (!initFont(g)) fprintf(stderr, T("Warning: no usable font found, UI text will be missing\n"));
     resizeFb(g, 1240, 840);
     XMapWindow(g.dpy, g.win);
 
-    // 命令行参数直接打开一张图
+    // A path on the command line opens that image right away
     bool haveArg = false;
     for (int i = 1; i < argc; ++i) {
         if (argv[i][0] == '-') continue;
@@ -358,7 +359,7 @@ int main(int argc, char** argv) {
         if (ui.loadFile(argv[i], err)) { haveArg = true; break; }
         ui.note(err);
     }
-    if (!haveArg) ui.note(T("Ctrl+O 打开图片（或把图片路径作为启动参数），然后在四个角上依次点击"));
+    if (!haveArg) ui.note(T("Ctrl+O to open an image (or pass a path on the command line), then click the four corners"));
 
     bool firstFocus = true;
     bool running = true;
@@ -389,7 +390,7 @@ int main(int argc, char** argv) {
                 }
                 case FocusIn:
                     if (firstFocus) firstFocus = false;
-                    else ui.suppressNextClick();   // 激活窗口的这一下不落点
+                    else ui.suppressNextClick();   // The click that activates the window does not place a point
                     break;
                 case MotionNotify:
                     ui.mouseMove((float)ev.xmotion.x, (float)ev.xmotion.y);
@@ -427,7 +428,7 @@ int main(int argc, char** argv) {
         int req = ui.takeRequest();
         if (req == QW_REQ_OPEN) ui.chooserOpen();
         else if (req == QW_REQ_PASTE)
-            ui.note(T("Linux 版暂不支持从剪贴板读图，请用 Ctrl+O 打开文件"));
+            ui.note(T("Clipboard paste is not available on Linux yet; please use Ctrl+O"));
 
         if (ui.redrawPending()) {
             std::vector<QwCmd> cmds;
@@ -437,7 +438,7 @@ int main(int argc, char** argv) {
             XFlush(g.dpy);
         }
 
-        // 空闲等待 12ms，保证 tick 的预览防抖能按时触发
+        // Idle for 12 ms so the model's debounced preview tick still fires on time
         struct timespec ts { 0, 12 * 1000 * 1000 };
         nanosleep(&ts, nullptr);
     }

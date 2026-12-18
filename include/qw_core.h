@@ -1,10 +1,10 @@
-// QuadWarp 原生版 —— 算法核心（纯 C++，不依赖任何第三方库）
+// QuadWarp -- algorithm core (plain C++, no third-party libraries)
 #pragma once
 #include <vector>
 #include <cstdint>
 #include <string>
 
-// 8 位 RGB 图像。c=1 时表示灰度。
+// 8-bit RGB image. c == 1 means grayscale.
 struct Img {
     int w = 0, h = 0, c = 3;
     std::vector<unsigned char> px;
@@ -18,18 +18,20 @@ struct Img {
     const unsigned char* at(int x, int y) const { return row(y) + (size_t)x * c; }
 };
 
-// 把任意顺序的四个点整理成 [左上, 右上, 右下, 左下]
+// Sort four points given in any order into [top-left, top-right, bottom-right, bottom-left]
 void orderPoints(const float in[8], float out[8]);
 
-// 按四边形边长估算输出宽高
+// Estimate the output size from the edge lengths of the quad
 void autoSize(const float quad[8], int& outW, int& outH);
 
-// 透视变换：quad 是图像坐标里的四个角，输出摆正后的 outW x outH。
-// 缩小时先超采样再按面积平均降采样，避免摩尔纹（网点纹）。
+// Perspective transform: quad are the four corners in image coordinates, the output is
+// the squared-up outW x outH rectangle. When shrinking it supersamples first and then
+// area-averages, so printed halftones do not turn into moire.
 Img warpByQuad(const Img& src, const float quad[8], int outW, int outH);
 
 Img resizeArea(const Img& src, int W, int H);
 Img toGray(const Img& src);
 
-// 智能识别：找最像"一整张纸/屏幕"的四边形。返回是否找到，score 为 0~1 把握
+// Detection: find the quadrilateral that looks most like one sheet or screen.
+// Returns whether one was found; score is the confidence, 0..1.
 bool detectQuad(const Img& rgb, float out[8], float& score, int work = 1000);

@@ -1,5 +1,6 @@
-// qwctl —— 跨平台命令行版本（Windows / Linux / macOS 通用）
-// 图形界面是 macOS 专属（AppKit），这个工具提供同样的算法，方便脚本化与批量处理。
+// qwctl -- cross-platform command line front end (Windows / Linux / macOS).
+// The GUI needs a desktop, this tool exposes the same algorithm for scripting and
+// batch processing.
 #include "qw_core.h"
 #include "qw_io.h"
 
@@ -19,29 +20,30 @@ namespace fs = std::filesystem;
 
 static void usage() {
     printf(
-        "qwctl — QuadWarp 命令行工具\n"
+        "qwctl -- QuadWarp command line tool\n"
         "\n"
-        "用法:\n"
-        "  qwctl detect <图片>                          只报识别到的四个角与把握\n"
-        "  qwctl warp   <图片> --corners x1,y1,...      按给定四点做透视校正\n"
-        "  qwctl auto   <图片> [--min-score 0.4]        自动识别四点后校正\n"
+        "Usage:\n"
+        "  qwctl detect <image>                          print the four corners and the confidence\n"
+        "  qwctl warp   <image> --corners x1,y1,...      rectify using the given corners\n"
+        "  qwctl auto   <image> [--min-score 0.4]        detect the corners, then rectify\n"
         "\n"
-        "通用选项:\n"
-        "  --out <文件>        输出路径，默认 <原名>_校正.png（同目录）\n"
-        "  --suffix <后缀>     默认 \"_校正\"\n"
-        "  --ratio <比例>      a4p a4l a5p 1:1 16:9 4:3 3:2 card\n"
-        "  --width <像素>      输出宽（给比例时高度按比例算；不给则按四点估算）\n"
-        "  --height <像素>     输出高（仅在未给比例时生效）\n"
-        "  --jpeg             输出 JPEG（默认 PNG）\n"
-        "  --quality <1-100>  JPEG 质量，默认 95\n"
+        "Options:\n"
+        "  --out <file>        output path, default <name>_rectified.png next to the source\n"
+        "  --suffix <text>     default \"_rectified\"\n"
+        "  --ratio <ratio>     a4p a4l a5p 1:1 16:9 4:3 3:2 card\n"
+        "  --width <px>        output width (with --ratio the height follows the ratio)\n"
+        "  --height <px>       output height (only without --ratio)\n"
+        "  --jpeg              write JPEG instead of PNG\n"
+        "  --quality <1-100>   JPEG quality, default 95\n"
         "\n"
-        "示例:\n"
+        "Examples:\n"
         "  qwctl auto scan.jpg --ratio a4p\n"
         "  qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out out.png\n");
 }
 
-// Windows 上 fs::path 会把窄字符串按本地代码页解释，中文路径得走 u8path；
-// 反向取字符串时同理，要用 UTF-8 版本，否则中文名会变成乱码。
+// On Windows fs::path reads narrow strings in the local code page, so non-ASCII paths
+// have to go through u8path; reading a path back needs the UTF-8 flavour for the same
+// reason.
 static fs::path toPath(const std::string& s) {
 #ifdef _WIN32
     return fs::u8path(s);
@@ -88,14 +90,14 @@ static int run(const std::vector<std::string>& args) {
     std::string inPath = args[2];
     if (cmd == "-h" || cmd == "--help" || cmd == "help") { usage(); return 0; }
     if (cmd != "detect" && cmd != "warp" && cmd != "auto") {
-        fprintf(stderr, "不认识的命令: %s\n", cmd.c_str());
+        fprintf(stderr, "unknown command: %s\n", cmd.c_str());
         usage();
         return 1;
     }
 
     float corners[8];
     bool haveCorners = false;
-    std::string outPath, suffix = "_校正", ratio;
+    std::string outPath, suffix = "_rectified", ratio;
     int width = 0, height = 0, quality = 95;
     bool jpeg = false;
     double minScore = 0.4;
@@ -106,11 +108,11 @@ static int run(const std::vector<std::string>& args) {
             return (i + 1 < args.size()) ? args[++i] : std::string(def);
         };
         if (a == "--corners") {
-            if (!parseCorners(next("").c_str(), corners)) { fprintf(stderr, "四个角格式不对，要 8 个数\n"); return 1; }
+            if (!parseCorners(next("").c_str(), corners)) { fprintf(stderr, "--corners needs eight numbers\n"); return 1; }
             haveCorners = true;
         }
         else if (a == "--out") outPath = next("");
-        else if (a == "--suffix") suffix = next("_校正");
+        else if (a == "--suffix") suffix = next("_rectified");
         else if (a == "--ratio") ratio = next("");
         else if (a == "--width") width = atoi(next("0").c_str());
         else if (a == "--height") height = atoi(next("0").c_str());
@@ -118,18 +120,18 @@ static int run(const std::vector<std::string>& args) {
         else if (a == "--min-score") minScore = atof(next("0.4").c_str());
         else if (a == "--jpeg") jpeg = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
-        else { fprintf(stderr, "不认识的参数: %s\n", a.c_str()); return 1; }
+        else { fprintf(stderr, "unknown option: %s\n", a.c_str()); return 1; }
     }
 
     Img src = loadImageFile(inPath.c_str());
-    if (!src.ok()) { fprintf(stderr, "读不了这张图: %s\n", inPath.c_str()); return 1; }
+    if (!src.ok()) { fprintf(stderr, "cannot read image: %s\n", inPath.c_str()); return 1; }
 
     if (!haveCorners) {
         float q[8], score = 0;
         bool ok = detectQuad(src, q, score);
-        printf("识别 %dx%d: %s，把握 %.2f\n", src.w, src.h, ok ? "找到四边形" : "没找到", score);
+        printf("detect %dx%d: %s, confidence %.2f\n", src.w, src.h, ok ? "quad found" : "not found", score);
         if (!ok || score < minScore) {
-            fprintf(stderr, "把握不足（< %.2f），建议用 --corners 手工给四个角\n", minScore);
+            fprintf(stderr, "confidence too low (< %.2f), pass --corners explicitly\n", minScore);
             return 2;
         }
         memcpy(corners, q, sizeof(q));
@@ -140,7 +142,7 @@ static int run(const std::vector<std::string>& args) {
     orderPoints(corners, ordered);
 
     if (cmd == "detect") {
-        printf("四角（左上/右上/右下/左下）: (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f)\n",
+        printf("corners (TL/TR/BR/BL): (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f)\n",
                ordered[0], ordered[1], ordered[2], ordered[3],
                ordered[4], ordered[5], ordered[6], ordered[7]);
         return 0;
@@ -150,8 +152,8 @@ static int run(const std::vector<std::string>& args) {
     if (!ratio.empty()) {
         const Ratio* r = nullptr;
         for (const auto& it : kRatios) if (ratio == it.name) r = &it;
-        if (!r) { fprintf(stderr, "不认识的 --ratio: %s\n", ratio.c_str()); return 1; }
-        if (outW <= 0) outW = 1785;                       // 默认宽度跟 A4 竖向一致
+        if (!r) { fprintf(stderr, "unknown --ratio: %s\n", ratio.c_str()); return 1; }
+        if (outW <= 0) outW = 1785;                       // default width matches A4 portrait
         outH = (int)lround(outW * r->h / r->w);
     } else if (outW <= 0) {
         autoSize(ordered, outW, outH);
@@ -161,10 +163,10 @@ static int run(const std::vector<std::string>& args) {
         autoSize(ordered, w0, h0);
         outH = (int)lround((double)outW * h0 / (w0 ? w0 : 1));
     }
-    if (outW <= 0 || outH <= 0) { fprintf(stderr, "输出尺寸算不出来\n"); return 1; }
+    if (outW <= 0 || outH <= 0) { fprintf(stderr, "cannot work out the output size\n"); return 1; }
 
     Img out = warpByQuad(src, ordered, outW, outH);
-    if (!out.ok()) { fprintf(stderr, "变换失败\n"); return 1; }
+    if (!out.ok()) { fprintf(stderr, "warp failed\n"); return 1; }
 
     if (outPath.empty()) {
         fs::path p = toPath(inPath);
@@ -173,10 +175,10 @@ static int run(const std::vector<std::string>& args) {
         outPath = fromPath(dir / toPath(stem + suffix + (jpeg ? ".jpg" : ".png")));
     }
     if (!saveImageFile(out, outPath.c_str(), jpeg, quality)) {
-        fprintf(stderr, "写不了文件: %s\n", outPath.c_str());
+        fprintf(stderr, "cannot write file: %s\n", outPath.c_str());
         return 1;
     }
-    printf("输出 %dx%d -> %s\n", outW, outH, outPath.c_str());
+    printf("wrote %dx%d -> %s\n", outW, outH, outPath.c_str());
     return 0;
 }
 

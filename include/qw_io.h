@@ -1,4 +1,4 @@
-// 图像读写：走系统 ImageIO，能读 HEIC/TIFF/WebP 等，自己处理 EXIF 方向
+// Image I/O through ImageIO: reads HEIC/TIFF/WebP and applies the EXIF orientation.
 #pragma once
 #include "qw_core.h"
 #ifdef __OBJC__
@@ -7,9 +7,9 @@
 
 Img loadImageFile(const char* path);
 #ifdef __OBJC__
-// 由 RGB 缓冲建立 CGImage（调用方负责 CGImageRelease）
+// Build a CGImage from an RGB buffer (the caller releases it).
 CGImageRef ImgToCGImage(const Img& img);
-// 由 CGImage 转成 RGB 缓冲（透明处按白底合成）
+// Convert a CGImage into an RGB buffer (transparent areas composited on white).
 Img ImgFromCGImage(CGImageRef cg);
 #endif
 bool saveImageFile(const Img& img, const char* path, bool jpeg, int quality = 95);

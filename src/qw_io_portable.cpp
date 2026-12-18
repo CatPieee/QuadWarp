@@ -1,5 +1,5 @@
-// 可移植图像读写（非 Apple 平台用）：stb_image + stb_image_write，无系统依赖
-// Apple 平台走 qw_io.mm（ImageIO），两者实现同一组接口
+// Portable image I/O (non-Apple platforms): stb_image + stb_image_write, no system deps
+// Apple platforms use qw_io.mm (ImageIO); both implement the same interface
 #include "qw_io.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -25,8 +25,9 @@
 
 namespace {
 
-// Windows 下 fopen 按本地代码页解释文件名，中文路径会写错名。
-// 统一约定：传进来的路径都是 UTF-8，Windows 上转成宽字符再开文件。
+// On Windows fopen reads the file name in the local code page, which corrupts
+// non-ASCII paths. Convention: every incoming path is UTF-8, and on Windows it is
+// widened before the file is opened.
 #ifdef _WIN32
 std::wstring utf8ToWide(const std::string& s) {
     if (s.empty()) return std::wstring();
@@ -63,7 +64,7 @@ std::vector<unsigned char> readAll(const char* path, bool& ok) {
     return buf;
 }
 
-// 从 JPEG 的 APP1/EXIF 段里读 0x0112 Orientation，读不到返回 1
+// Read 0x0112 Orientation from the JPEG APP1/EXIF segment; returns 1 when absent
 int exifOrientation(const unsigned char* d, size_t n) {
     if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 1;
     size_t i = 2;
@@ -71,7 +72,7 @@ int exifOrientation(const unsigned char* d, size_t n) {
         if (d[i] != 0xFF) { i++; continue; }
         unsigned char marker = d[i + 1];
         if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
-        if (marker == 0xDA) break;                       // 到了图像数据
+        if (marker == 0xDA) break;                       // reached the image data
         size_t len = (size_t)d[i + 2] * 256 + d[i + 3];
         const unsigned char* seg = d + i + 4;
         size_t segLen = len >= 2 ? len - 2 : 0;
@@ -110,10 +111,10 @@ int exifOrientation(const unsigned char* d, size_t n) {
     return 1;
 }
 
-// 按 EXIF 方向把图转正
+// Apply the EXIF orientation to the pixels
 Img applyOrientation(const Img& src, int o) {
     if (o <= 1 || o > 8 || !src.ok()) return src;
-    bool swap = (o >= 5);                                  // 5~8 宽高互换
+    bool swap = (o >= 5);                                  // 5..8 swap width and height
     Img dst(swap ? src.h : src.w, swap ? src.w : src.h, src.c);
     for (int y = 0; y < src.h; y++) {
         for (int x = 0; x < src.w; x++) {

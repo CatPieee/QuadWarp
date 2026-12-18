@@ -1,28 +1,29 @@
-// QuadWarp —— 平台无关的界面模型
+// QuadWarp -- platform-independent UI model.
 //
-// 目标：把「窗口里有什么、点了以后干什么」这些逻辑从系统 API 里抽出来，
-// 让每个平台的前端只做两件事：把事件喂进来、把绘制指令画出来。
+// Everything about "what the window contains and what a click does" lives here, away
+// from the system APIs, so each front end only has two jobs: feed events in, draw the
+// commands that come out.
 //
-//   macOS  -> src/qw_ui.mm          （AppKit，原生）
-//   Windows-> src/ui_win32.cpp      （Win32 + GDI，零依赖）
-//   Linux  -> src/ui_linux.cpp      （X11 + FreeType，零依赖）
+//   macOS   -> src/qw_ui.mm          (AppKit, native)
+//   Windows -> src/ui_win32.cpp      (Win32 + GDI, no dependencies)
+//   Linux   -> src/ui_linux.cpp      (X11 + FreeType, no dependencies)
 //
-// 坐标系：窗口客户区，左上角原点，y 向下。所有尺寸单位为像素。
+// Coordinates: window client area, origin top-left, y pointing down, in pixels.
 #pragma once
 #include <cstdint>
 #include <string>
 #include <vector>
 #include "qw_core.h"
 
-// ---- 绘制指令 ----
+// ---- draw commands ----
 enum QwDrawKind {
-    QW_RECT = 0,    // 填充矩形
-    QW_FRAME,       // 描边矩形（不带填充）
-    QW_LINE,        // 线段 (x,y)->(x2,y2)，r 为线宽
-    QW_DISC,        // 实心圆
-    QW_RING,        // 圆环，r 为半径，x2 为线宽
-    QW_IMAGE,       // 位图缩放到 (x,y,w,h)
-    QW_TEXT         // 文本，align: 0 左 1 中 2 右
+    QW_RECT = 0,    // filled rectangle
+    QW_FRAME,       // rectangle outline, no fill
+    QW_LINE,        // segment (x,y)->(x2,y2), r is the width
+    QW_DISC,        // filled circle
+    QW_RING,        // ring, r is the radius, x2 the width
+    QW_IMAGE,       // bitmap scaled into (x,y,w,h)
+    QW_TEXT         // text, align: 0 left 1 centre 2 right
 };
 
 struct QwCmd {
@@ -37,18 +38,18 @@ struct QwCmd {
     std::string text;
 };
 
-// ---- 与平台无关的按键 ----
+// ---- platform-neutral keys ----
 enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
     QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I
 };
 
-// ---- 需要后端代劳的请求 ----
+// ---- requests the back end has to serve ----
 enum QwRequest {
     QW_REQ_NONE = 0,
-    QW_REQ_OPEN = 1,    // 弹打开文件对话框
-    QW_REQ_PASTE = 2    // 从剪贴板取图
+    QW_REQ_OPEN = 1,    // show an open-file dialog
+    QW_REQ_PASTE = 2    // take the image from the clipboard
 };
 
 struct QwPt { float x = 0, y = 0; };
@@ -61,23 +62,23 @@ struct QwRect {
 
 class QwUi {
 public:
-    // 后端提供的文字宽度测量（UTF-8 文本，字号 size）
+    // Text width measurement supplied by the back end (UTF-8, font size)
     typedef float (*MeasureFn)(void* ctx, const char* utf8, float size);
     void setMeasure(MeasureFn fn, void* ctx) { _measure = fn; _mctx = ctx; }
 
     void resize(int w, int h);
-    void tick();                              // 定时器里调用，跑延迟的预览计算
-    void build(std::vector<QwCmd>& out);      // 产出本帧的绘制指令
+    void tick();                              // call from a timer: runs the debounced preview
+    void build(std::vector<QwCmd>& out);      // fill the draw commands for this frame
     bool redrawPending() { bool r = _dirty; _dirty = false; return r; }
 
-    // -- 数据
+    // -- state
     bool loadFile(const char* pathUtf8, std::string& err);
     void setImage(Img&& img, const std::string& outBase, const std::string& fromPath);
     void newTask();
     bool hasImage() const { return _src.ok(); }
     int pointCount() const { return (int)_pts.size(); }
 
-    // -- 事件
+    // -- events
     void mouseMove(float x, float y);
     void mouseDown(float x, float y, bool right, bool alt);
     void mouseDrag(float x, float y);
@@ -87,7 +88,8 @@ public:
     void suppressNextClick() { _suppressClick = true; }
 
     void note(const std::string& s) { setStatus(s); }
-    // 内置文件选择器（Linux 没有系统对话框时用；Windows 走原生对话框不用它）
+    // Built-in file picker: used where there is no system dialog (Linux);
+    // Windows and macOS use the native one instead.
     void chooserOpen();
     void chooserClose();
     void chooserRefresh();
@@ -120,15 +122,15 @@ private:
     void setStatus(std::string s);
     bool quad(float q[8]) const;
 
-    Img _src;              // 原图
-    Img _prevSrc;          // 预览用的缩略图
-    Img _prev;             // 预览结果
-    std::string _path;     // 原图路径（可为空：剪贴板来的）
-    std::string _outBase;  // 导出基名，不带后缀
+    Img _src;              // source image
+    Img _prevSrc;          // downscaled source for the preview
+    Img _prev;             // preview result
+    std::string _path;     // source path, empty when the image came from the clipboard
+    std::string _outBase;  // export name without extension
     std::string _status;
 
     std::vector<QwPt> _pts;
-    int _sel = -1, _drag = -1;      // -1 无，-2 平移画面
+    int _sel = -1, _drag = -1;      // -1 none, -2 panning the view
     float _dragX = 0, _dragY = 0;
 
     float _zoom = 1.0f, _panX = 0, _panY = 0;

@@ -10,7 +10,7 @@ Img ImgFromCGImage(CGImageRef cg) {
     if (!cg) return out;
     size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
     if (w == 0 || h == 0 || w > 40000 || h > 40000) return out;
-    // CoreGraphics 的位图上下文只支持 32bpp（带 alpha 通道），先画到 RGBA 再剥成 RGB
+    // The CoreGraphics bitmap context is 32bpp only, so draw into RGBA and strip alpha after
     std::vector<unsigned char> rgba((size_t)w * h * 4, 255);
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, cs,
@@ -28,7 +28,7 @@ Img ImgFromCGImage(CGImageRef cg) {
         unsigned char* d3 = &out.px[i * 3];
         unsigned a = s4[3];
         if (a == 255) { d3[0] = s4[0]; d3[1] = s4[1]; d3[2] = s4[2]; }
-        else {  // 透明处按白底合成
+        else {  // composite transparent areas on white
             d3[0] = (unsigned char)((s4[0] * a + 255 * (255 - a)) / 255);
             d3[1] = (unsigned char)((s4[1] * a + 255 * (255 - a)) / 255);
             d3[2] = (unsigned char)((s4[2] * a + 255 * (255 - a)) / 255);
@@ -37,7 +37,7 @@ Img ImgFromCGImage(CGImageRef cg) {
     return out;
 }
 
-// 把 EXIF 方向应用成实际的像素排布
+// Turn the EXIF orientation into an actual pixel layout
 static CGImageRef applyOrientation(CGImageRef src, int o) {
     if (o <= 1 || o > 8) return CGImageRetain(src);
     size_t w = CGImageGetWidth(src), h = CGImageGetHeight(src);
@@ -50,7 +50,7 @@ static CGImageRef applyOrientation(CGImageRef src, int o) {
     if (!ctx) return CGImageRetain(src);
     CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
     CGContextFillRect(ctx, CGRectMake(0, 0, ow, oh));
-    // 依次构造变换
+    // build the transform step by step
     switch (o) {
         case 2: CGContextTranslateCTM(ctx, ow, 0); CGContextScaleCTM(ctx, -1, 1); break;
         case 3: CGContextTranslateCTM(ctx, ow, oh); CGContextRotateCTM(ctx, M_PI); break;

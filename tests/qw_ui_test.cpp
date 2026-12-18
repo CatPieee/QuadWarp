@@ -1,7 +1,8 @@
-// QuadWarp —— 界面模型回归测试（不开窗口）
+// QuadWarp -- UI model regression test (no window opened).
 //
-// 验证三个前端共用的那层逻辑：载入自动识别、点四下、激活首击不落点、
-// 回车变正、导出文件名带「_校正」。可在 CI 的任何平台上跑，不需要显示器。
+// Covers the layer all three front ends share: detect on load, four clicks, no point on
+// the activating click, Return warps, exported file name carries the suffix. Runs on any
+// CI platform, no display needed.
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -21,73 +22,83 @@ static void check(bool ok, const char* what) {
     if (!ok) ++gFails;
 }
 
-int main(int argc, char** argv) {
-    if (argc < 2) {
-        printf("用法: qw_ui_test <样张图片>\n");
-        return 2;
-    }
-    const char* sample = argv[1];
-    if (!fs::exists(sample)) {
-        printf("找不到样张: %s\n", sample);
-        return 2;
-    }
-
-    qwSetLanguage(QW_LANG_ZH);   // CI 的 LANG 是英文，断言按中文来
+// One full pass: load, four clicks, warp, check the exported name. `suffix` is the
+// expected export suffix in the active language.
+static void runPass(const char* sample, const char* label, const char* suffix) {
+    printf("\n-- %s --\n", label);
 
     QwUi ui;
     ui.resize(1240, 840);
 
-    // 1. 载入后自动识别出四个点
+    // 1. detection on load
     std::string err;
     bool loaded = ui.loadFile(sample, err);
-    check(loaded, "载入样张");
-    check(ui.pointCount() == 4, "载入后自动识别出四个点");
+    check(loaded, "sample loads");
+    check(ui.pointCount() == 4, "four points detected on load");
 
-    // 2. 窗口激活那一击不落点
-    int before = ui.pointCount();
-    ui.key(QW_KEY_R, false);                       // 先清空
-    check(ui.pointCount() == 0, "R 键清空点位");
+    // 2. the click that activates the window places nothing
+    ui.key(QW_KEY_R, false);                       // clear first
+    check(ui.pointCount() == 0, "R clears the points");
     ui.suppressNextClick();
     ui.mouseDown(500, 400, false, false);
     ui.mouseUp(500, 400);
-    check(ui.pointCount() == 0, "激活窗口的第一下点击不落点");
+    check(ui.pointCount() == 0, "first click after activation places no point");
 
-    // 3. 手动点四下
+    // 3. four manual clicks
     const float pts[4][2] = {{220, 240}, {700, 200}, {740, 700}, {180, 720}};
     for (auto& p : pts) {
         ui.mouseDown(p[0], p[1], false, false);
         ui.mouseUp(p[0], p[1]);
     }
-    check(ui.pointCount() == 4, "手动点出四个角");
+    check(ui.pointCount() == 4, "four clicks give four points");
 
-    // 4. 回车变正 + 默认文件名
+    // 4. Return warps, default file name carries the suffix
     std::string saved;
     bool ok = ui.applyWarp(saved, err);
-    check(ok, "回车变正成功");
-    if (!ok) printf("     错误: %s\n", err.c_str());
-    check(!saved.empty() && fs::exists(fs::u8path(saved)), "生成了输出文件");
-    check(saved.find("_校正") != std::string::npos, "输出文件名带「_校正」");
+    check(ok, "warp succeeds");
+    if (!ok) printf("     error: %s\n", err.c_str());
+    check(!saved.empty() && fs::exists(fs::u8path(saved)), "an output file was written");
+    check(saved.find(suffix) != std::string::npos, "export name carries the suffix");
 
     if (!saved.empty() && fs::exists(fs::u8path(saved))) {
-        // 输出尺寸应当和根据四边形估算的一致
+        // the output size should match the estimate for that quad
         Img out = loadImageFile(saved.c_str());
-        check(out.ok(), "输出文件能读回来");
+        check(out.ok(), "the output file can be read back");
         if (out.ok()) {
-            fs::remove(saved);   // 尺寸核对完就删掉，别留在 examples 目录里
-            printf("     输出 %d × %d\n", out.w, out.h);
-            check(out.w > 100 && out.h > 100, "输出尺寸合理");
+            fs::remove(saved);   // drop it again, do not leave it next to the sample
+            printf("     output %d x %d\n", out.w, out.h);
+            check(out.w > 100 && out.h > 100, "output size is sane");
         }
     }
 
-    // 5. 少于四个点不允许变正
+    // 5. fewer than four points refuses to warp
     ui.key(QW_KEY_R, false);
     std::string p2, e2;
-    check(!ui.applyWarp(p2, e2), "不足四个点时不导出");
+    check(!ui.applyWarp(p2, e2), "no export with fewer than four points");
 
-    // 6. 新建任务清空一切
+    // 6. New task clears everything
     ui.newTask();
-    check(!ui.hasImage() && ui.pointCount() == 0, "新建任务后状态干净");
+    check(!ui.hasImage() && ui.pointCount() == 0, "new task leaves a clean state");
+}
 
-    printf("\n%s\n", gFails == 0 ? "界面模型测试全部通过" : "有失败项");
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        printf("usage: qw_ui_test <sample image>\n");
+        return 2;
+    }
+    const char* sample = argv[1];
+    if (!fs::exists(sample)) {
+        printf("sample not found: %s\n", sample);
+        return 2;
+    }
+
+    // Both languages, so neither the strings nor the exported suffix can drift.
+    qwSetLanguage(QW_LANG_ZH);
+    runPass(sample, "Chinese UI", T("_rectified"));
+    qwSetLanguage(QW_LANG_EN);
+    runPass(sample, "English UI", "_rectified");
+    qwSetLanguage(QW_LANG_ZH);
+
+    printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     return gFails == 0 ? 0 : 1;
 }

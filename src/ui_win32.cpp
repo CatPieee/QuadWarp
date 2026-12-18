@@ -1,9 +1,9 @@
-// QuadWarp —— Windows 前端（Win32 + GDI，零第三方依赖）
+// QuadWarp -- Windows front end (Win32 + GDI, no third-party dependencies).
 //
-// 布局和交互都在 qw_ui_model 里，这里负责：
-//   1. 把窗口消息翻译成模型事件（含"激活窗口那一下不落点"、拖文件进来）
-//   2. 把绘制指令用 GDI 画到双缓冲位图上
-// 编译器要求：MSVC 2019+（/utf-8）或 MinGW-w64。链接 gdi32/user32/comdlg32/shell32/msimg32。
+// Layout and interaction live in qw_ui_model; this file is responsible for:
+//   1. turning window messages into model events (activation clicks, dropped files, ...)
+//   2. drawing the model's commands onto a double buffer with GDI
+// Toolchain: MSVC 2019+ (/utf-8) or MinGW-w64. Links gdi32/user32/comdlg32/shell32/msimg32.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -31,7 +31,7 @@ QwUi* gUi = nullptr;
 HWND gWnd = nullptr;
 bool gFirstActivate = true;
 
-// ---------------- 编码转换 ----------------
+// ---------------- encoding ----------------
 
 std::wstring utf8ToWide(const char* s) {
     if (!s || !*s) return std::wstring();
@@ -51,7 +51,7 @@ std::string wideToUtf8(const wchar_t* s) {
     return a;
 }
 
-// ---------------- 字体与文本 ----------------
+// ---------------- fonts and text ----------------
 
 struct FontEntry { int px; HFONT font; };
 FontEntry gFonts[8];
@@ -66,7 +66,7 @@ HFONT fontFor(float size) {
     lf.lfWeight = FW_NORMAL;
     lf.lfQuality = CLEARTYPE_QUALITY;
     lf.lfCharSet = DEFAULT_CHARSET;
-    // 中文优先用微软雅黑，缺失时系统会自己回退
+    // Microsoft YaHei first for CJK; the system falls back on its own if it is missing
     lstrcpynW(lf.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
     HFONT f = CreateFontIndirectW(&lf);
     for (auto& e : gFonts) {
@@ -87,7 +87,7 @@ float measureText(void*, const char* s, float size) {
     return (float)sz.cx;
 }
 
-// ---------------- 图像 -> HBITMAP（缓存，避免每帧重建） ----------------
+// ---------------- image -> HBITMAP (cached, do not rebuild every frame) ----------------
 
 struct CacheEntry {
     const Img* img = nullptr;
@@ -104,7 +104,7 @@ HBITMAP bitmapFor(const Img* img) {
         if (e.img == img && e.data == img->px.data() && e.w == img->w && e.h == img->h)
             return e.bmp;
     }
-    // 找一个空位或最老的换掉
+    // take a free slot, or recycle the oldest one
     CacheEntry* slot = &gCache[0];
     for (auto& e : gCache) {
         if (!e.bmp) { slot = &e; break; }
@@ -114,7 +114,7 @@ HBITMAP bitmapFor(const Img* img) {
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = img->w;
-    bi.bmiHeader.biHeight = -img->h;   // 负值 = 自上而下
+    bi.bmiHeader.biHeight = -img->h;   // negative height = top-down rows
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
@@ -148,7 +148,7 @@ HBITMAP bitmapFor(const Img* img) {
     return bmp;
 }
 
-// 半透明纯色填充（遮罩用）
+// Flat translucent fill (used for scrims)
 void fillAlpha(HDC dc, RECT rc, uint32_t argb) {
     static HBITMAP sq = nullptr;
     static void* sqBits = nullptr;
@@ -181,7 +181,7 @@ void fillAlpha(HDC dc, RECT rc, uint32_t argb) {
     DeleteDC(mem);
 }
 
-// ---------------- 绘制 ----------------
+// ---------------- drawing ----------------
 
 void render(HDC dc, const std::vector<QwCmd>& cmds) {
     SetBkMode(dc, TRANSPARENT);
@@ -296,21 +296,21 @@ void paint(HWND hwnd) {
 
 void requestRedraw() { if (gWnd) InvalidateRect(gWnd, nullptr, FALSE); }
 
-// T() 返回 UTF-8，Win32 的对话框要宽字符
+// T() returns UTF-8, the Win32 dialogs want wide characters
 std::wstring trw(const char* zh) { return utf8ToWide(T(zh)); }
 
-// ---------------- 文件对话框 / 剪贴板 ----------------
+// ---------------- file dialog / clipboard ----------------
 
 void openFileDialog() {
     wchar_t buf[MAX_PATH] = L"";
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = gWnd;
-    std::wstring filter = trw("图片 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)");
+    std::wstring filter = trw("Image (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)");
     filter += L"\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp\0";
-    filter += trw("所有文件 (*.*)");
+    filter += trw("All files (*.*)");
     filter += L"\0*.*\0";
-    std::wstring title = trw("打开图片");
+    std::wstring title = trw("Open image");
     ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
@@ -322,7 +322,7 @@ void openFileDialog() {
     if (!gUi->loadFile(path.c_str(), err)) gUi->note(err);
 }
 
-// 从剪贴板取图（支持别的程序复制的位图，比如截图工具）
+// Take the image from the clipboard (including bitmaps copied by other programs, such as a screenshot tool)
 bool clipboardImage(Img& out) {
     if (!OpenClipboard(gWnd)) return false;
     HANDLE hData = GetClipboardData(CF_DIB);
@@ -378,13 +378,13 @@ bool clipboardImage(Img& out) {
 void pasteFromClipboard() {
     Img img;
     if (!clipboardImage(img)) {
-        gUi->note(T("剪贴板里没有图片（先用截图工具复制一张）"));
+        gUi->note(T("No image in the clipboard (copy one with a screenshot tool first)"));
         return;
     }
     SYSTEMTIME st;
     GetLocalTime(&st);
     char name[64];
-    snprintf(name, sizeof name, T("剪贴板_%02d%02d%02d"), st.wHour, st.wMinute, st.wSecond);
+    snprintf(name, sizeof name, T("clipboard_%02d%02d%02d"), st.wHour, st.wMinute, st.wSecond);
     gUi->setImage(std::move(img), name, "");
 }
 
@@ -424,7 +424,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_ACTIVATE:
-            // 刚点回来激活窗口的那一下不落点（第一次启动不算）
+            // The click that brings the window back into focus does not place a point (not on first launch)
             if (LOWORD(wp) != WA_INACTIVE) {
                 if (gFirstActivate) gFirstActivate = false;
                 else if (gUi) gUi->suppressNextClick();
@@ -523,7 +523,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     RECT rc = {0, 0, 1240, 840};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    // 语言：跟着系统界面语言走，--lang 可以强制指定
+    // Language: follow the system UI language, --lang overrides it
     qwSetLanguage(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE ? QW_LANG_ZH
                                                                            : QW_LANG_EN);
     {
@@ -534,7 +534,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
                 qwSetLanguage(!_wcsnicmp(av[i + 1], L"en", 2) ? QW_LANG_EN : QW_LANG_ZH);
         if (av) LocalFree(av);
     }
-    std::wstring title = trw("四点校正");
+    std::wstring title = trw("QuadWarp");
     gWnd = CreateWindowExW(0, L"QuadWarpWindow", title.c_str(),
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, inst,
@@ -546,7 +546,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     ShowWindow(gWnd, SW_SHOW);
     UpdateWindow(gWnd);
 
-    // 命令行里带了图片路径就直接打开
+    // A path on the command line opens that image right away
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool opened = false;
@@ -558,7 +558,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
     if (argv) LocalFree(argv);
     if (!opened)
-        ui.note(T("Ctrl+O 打开图片，也可以把图片直接拖进窗口，或 Ctrl+V 粘贴剪贴板图片"));
+        ui.note(T("Ctrl+O to open an image, drag one into the window, or Ctrl+V to paste from the clipboard"));
     requestRedraw();
 
     MSG msg;

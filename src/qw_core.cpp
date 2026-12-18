@@ -17,7 +17,7 @@ static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ?
 
 struct Pt { float x = 0, y = 0; };
 
-// ---------------------------------------------------------------- 基础
+// ---------------------------------------------------------------- basics
 
 void orderPoints(const float in[8], float out[8]) {
     Pt p[4];
@@ -26,7 +26,7 @@ void orderPoints(const float in[8], float out[8]) {
     for (int i = 0; i < 4; i++) { cx += p[i].x; cy += p[i].y; }
     cx /= 4; cy /= 4;
 
-    // 按极角排序（屏幕坐标下即顺时针）
+    // Sort by polar angle, which is clockwise in screen coordinates
     int idx[4] = {0, 1, 2, 3};
     float ang[4];
     for (int i = 0; i < 4; i++) ang[i] = atan2f(p[i].y - cy, p[i].x - cx);
@@ -34,7 +34,7 @@ void orderPoints(const float in[8], float out[8]) {
 
     Pt s[4];
     for (int i = 0; i < 4; i++) s[i] = p[idx[i]];
-    // 最靠左上的点当起点
+    // The top-left-most point becomes the starting corner
     int start = 0;
     float best = 1e30f;
     for (int i = 0; i < 4; i++) {
@@ -59,7 +59,7 @@ void autoSize(const float quad[8], int& outW, int& outH) {
     outH = std::max(1, (int)lroundf(h));
 }
 
-// 解 8x8 线性方程组（高斯消元 + 部分主元）
+// Solve an 8x8 linear system (Gaussian elimination with partial pivoting)
 static bool solve8(double A[8][9]) {
     for (int col = 0; col < 8; col++) {
         int piv = col;
@@ -80,7 +80,7 @@ static bool solve8(double A[8][9]) {
     return true;
 }
 
-// 求 H（3x3，h8=1），把 from 四点映射到 to 四点
+// Solve for H (3x3, h8 = 1) mapping the four `from` points onto the four `to` points
 static bool homography(const Pt from[4], const Pt to[4], double H[9]) {
     double A[8][9] = {{0}};
     for (int i = 0; i < 4; i++) {
@@ -96,7 +96,7 @@ static bool homography(const Pt from[4], const Pt to[4], double H[9]) {
     return true;
 }
 
-// ---------------------------------------------------------------- 采样
+// ---------------------------------------------------------------- sampling
 
 static inline void sampleBilinear(const Img& im, float x, float y, unsigned char* out) {
     x = clampf(x, 0.f, (float)(im.w - 1));
@@ -144,7 +144,7 @@ static inline void sampleBicubic(const Img& im, float x, float y, unsigned char*
     for (int k = 0; k < c; k++) out[k] = (unsigned char)clampf(acc[k] + 0.5f, 0.f, 255.f);
 }
 
-// ---------------------------------------------------------------- 缩放 / 灰度
+// ---------------------------------------------------------------- resize / grayscale
 
 Img resizeArea(const Img& src, int W, int H) {
     if (!src.ok()) return Img();
@@ -200,7 +200,7 @@ Img toGray(const Img& src) {
     return g;
 }
 
-// ---------------------------------------------------------------- 透视变换
+// ---------------------------------------------------------------- perspective warp
 
 Img warpByQuad(const Img& src, const float quad[8], int outW, int outH) {
     if (!src.ok()) return Img();
@@ -213,10 +213,10 @@ Img warpByQuad(const Img& src, const float quad[8], int outW, int outH) {
     float sw = std::max(d(tr, tl), d(br, bl));
     float sh = std::max(d(bl, tl), d(br, tr));
 
-    // 每个输出像素最多取 4x4 个源采样点
+    // At most 4x4 source samples per output pixel
     float k = std::min(4.f, std::max(1.f, std::min(sw / (float)outW, sh / (float)outH)));
     int W = (int)lroundf(outW * k), H = (int)lroundf(outH * k);
-    if ((double)W * H > 60e6) {                      // 中间图别爆内存
+    if ((double)W * H > 60e6) {                      // keep the intermediate image from blowing up memory
         double f = sqrt(60e6 / ((double)W * H));
         W = std::max(1, (int)(W * f));
         H = std::max(1, (int)(H * f));
@@ -228,7 +228,8 @@ Img warpByQuad(const Img& src, const float quad[8], int outW, int outH) {
     if (!homography(dstPts, srcPts, Hm)) return Img();
 
     Img mid(W, H, src.c);
-    // 只有在明显放大的时候才用（较贵的）三次插值，1:1 附近双线性足够且快得多
+    // Cubic interpolation (the expensive one) only pays off when clearly enlarging;
+    // around 1:1 bilinear is enough and far cheaper
     double magnify = sqrt(((double)sw * sh) / ((double)outW * outH));
     bool cubic = (k < 1.001f) && (magnify > 1.6);
     for (int j = 0; j < H; j++) {
@@ -248,7 +249,7 @@ Img warpByQuad(const Img& src, const float quad[8], int outW, int outH) {
     return mid;
 }
 
-// ---------------------------------------------------------------- 智能识别
+// ---------------------------------------------------------------- detection
 
 static float percentileOf(std::vector<float> v, float p) {
     if (v.empty()) return 0.f;
@@ -309,7 +310,7 @@ static Img gauss5(const Img& g) {
     return o;
 }
 
-// Sobel 梯度幅值
+// Sobel gradient magnitude
 static std::vector<float> gradMag(const Img& g) {
     std::vector<float> out((size_t)g.w * g.h, 0.f);
     for (int y = 0; y < g.h; y++) {
@@ -349,7 +350,7 @@ static float polyArea(const Pt* q, int n) {
     return fabsf(a) * 0.5f;
 }
 
-// 沿四条边采样，看贴边处梯度有多强
+// Sample along the four edges and see how strong the gradient is right on them
 static float edgeSupport(const Pt q[4], const std::vector<float>& grad, int gw, int gh, float scale) {
     std::vector<float> vals;
     for (int i = 0; i < 4; i++) {
@@ -384,7 +385,7 @@ static float quadScore(const Pt q[4], float imgArea, const std::vector<float>& g
     if (area < imgArea * 0.05f) return 0.f;
     float a = std::min(1.f, area / (imgArea * 0.6f));
 
-    // 最小面积外接矩形的填充率
+    // Fill ratio of the minimum-area bounding rectangle
     float bestRect = 1e30f;
     for (int i = 0; i < 4; i++) {
         Pt p0 = q[i], p1 = q[(i + 1) % 4];
@@ -419,7 +420,7 @@ static float quadScore(const Pt q[4], float imgArea, const std::vector<float>& g
     return 0.45f * edgeSupport(q, grad, gw, gh, scale) + 0.25f * a + 0.17f * rect + 0.13f * ang;
 }
 
-// 掩膜工具
+// mask helpers
 typedef std::vector<unsigned char> Mask;
 
 static Mask dilate5(const Mask& m, int w, int h) {
@@ -439,7 +440,8 @@ static Mask dilate5(const Mask& m, int w, int h) {
     return o;
 }
 
-// 滞后阈值边缘（Canny 的思路：弱边缘只要连着强边缘就保留），能把断掉的轮廓接上
+// Hysteresis edge map (the Canny idea: a weak edge survives while it touches a strong
+// one), which reconnects broken contours
 static Mask hysteresisMask(const std::vector<float>& grad, int w, int h, float lo, float hi) {
     size_t n = (size_t)w * h;
     Mask edge(n, 0);
@@ -460,7 +462,8 @@ static Mask hysteresisMask(const std::vector<float>& grad, int w, int h, float l
     return edge;
 }
 
-// 把闭合轮廓内部填实（边缘掩膜只是一圈线，填完才等于"这块区域的面积"）
+// Fill the interior of closed contours: an edge mask is just a thin outline, only the
+// filled version has an area to compare
 static Mask fillHoles(const Mask& m, int w, int h) {
     Mask out = m;
     std::vector<unsigned char> seen(m.size(), 0);
@@ -487,9 +490,9 @@ static Mask fillHoles(const Mask& m, int w, int h) {
 static Mask close5(const Mask& m, int w, int h, int iters) {
     Mask cur = m;
     for (int it = 0; it < iters; it++) {
-        // 先膨胀
+        // dilate first
         Mask d = dilate5(cur, w, h);
-        // 再腐蚀
+        // then erode
         Mask e(d.size(), 255);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
@@ -530,7 +533,7 @@ static float otsuThresh(const Img& g) {
     return (float)thr;
 }
 
-// 高斯窗口均值自适应阈值（等价 adaptiveThreshold GAUSSIAN_C, 41, 8）
+// Adaptive threshold on a Gaussian-window mean (equivalent to adaptiveThreshold GAUSSIAN_C, 41, 8)
 static Mask adaptiveMask(const Img& g, int win, float C) {
     int w = g.w, h = g.h;
     std::vector<double> integ((size_t)(w + 1) * (h + 1), 0);
@@ -558,7 +561,7 @@ static Mask adaptiveMask(const Img& g, int win, float C) {
     return m;
 }
 
-// 连通域标记（8 邻域）
+// Connected-component labelling (8-neighbourhood)
 struct Comp { std::vector<Pt> pts; float area = 0; };
 
 static std::vector<Comp> components(const Mask& m, int w, int h, int minPix) {
@@ -594,7 +597,7 @@ static std::vector<Comp> components(const Mask& m, int w, int h, int minPix) {
     std::vector<Comp> out;
     for (auto& c : comps)
         if ((int)c.pts.size() >= minPix) out.push_back(std::move(c));
-    // 面积从大到小
+    // sort by area, largest first
     std::sort(out.begin(), out.end(), [](const Comp& a, const Comp& b) { return a.area > b.area; });
     if (out.size() > 10) out.resize(10);
     return out;
@@ -622,7 +625,7 @@ static std::vector<Pt> convexHull(std::vector<Pt> p) {
     return hull;
 }
 
-// 最小面积外接矩形
+// minimum-area bounding rectangle
 static void minAreaRect(const std::vector<Pt>& hull, Pt out[4]) {
     float best = 1e30f;
     Pt bw[4];
@@ -646,7 +649,7 @@ static void minAreaRect(const std::vector<Pt>& hull, Pt out[4]) {
                 {maxU * ux + minV * vx, maxU * uy + minV * vy},
                 {maxU * ux + maxV * vx, maxU * uy + maxV * vy},
                 {minU * ux + maxV * vx, minU * uy + maxV * vy}};
-            // 与 p0 对齐，保证角点顺序合理
+            // Rotate to start at p0 so the corner order stays sane
             float bestd = 1e30f;
             int shift = 0;
             for (int s = 0; s < 4; s++) {
@@ -659,11 +662,11 @@ static void minAreaRect(const std::vector<Pt>& hull, Pt out[4]) {
     for (int i = 0; i < 4; i++) out[i] = bw[i];
 }
 
-// 凸包顶点逐个删到 4 个（近似 approxPolyDP）
+// Collapse the hull down to four vertices (a rough approxPolyDP)
 static bool reduceToQuad(const std::vector<Pt>& hull, Pt out[4]) {
     if (hull.size() < 4) return false;
     std::vector<Pt> v = hull;
-    if (v.size() > 400) {                        // 先粗采样，省时间
+    if (v.size() > 400) {                        // sample coarsely first, it saves time
         std::vector<Pt> s;
         for (size_t i = 0; i < v.size(); i += v.size() / 300) s.push_back(v[i]);
         v = s;
@@ -683,7 +686,7 @@ static bool reduceToQuad(const std::vector<Pt>& hull, Pt out[4]) {
     return true;
 }
 
-// 沿每条边找梯度最强处，拟合成四条直线
+// Find the strongest gradient along each edge and fit four lines
 static bool fitLines(const Img& gray, const Pt quad[4], int r, int n,
                      Pt origin[4], Pt dir[4]) {
     int w = gray.w, h = gray.h;
@@ -719,7 +722,7 @@ static bool fitLines(const Img& gray, const Pt quad[4], int r, int n,
             }
         }
         if (pts.size() < 8) return false;
-        // 加权总体最小二乘（Huber）
+        // Weighted total least squares (Huber)
         Pt c{0, 0};
         for (auto& p : pts) { c.x += p.x; c.y += p.y; }
         c.x /= pts.size(); c.y /= pts.size();
@@ -793,11 +796,11 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
     if (scaleS <= 0) scaleS = 1.f;
     float imgArea = (float)small.w * small.h;
 
-    // 候选掩膜
+    // candidate masks
     std::vector<Mask> masks;
     std::vector<bool> isEdge;
     {
-        // 两组滞后阈值，对应不同反差的素材
+        // Two hysteresis threshold pairs, for material of different contrast
         const float pairs[2][2] = {{0.08f, 0.30f}, {0.16f, 0.50f}};
         for (int i = 0; i < 2; i++) {
             float lo = std::max(10.f, pairs[i][0] * scaleS);
@@ -827,7 +830,7 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
         Mask m = isEdge[mi] ? fillHoles(dilate5(masks[mi], small.w, small.h), small.w, small.h)
                             : close5(masks[mi], small.w, small.h, 2);
         auto comps = components(m, small.w, small.h, (int)(imgArea * 0.02f));
-        if (qwDebug()) fprintf(stderr, "[mask %zu/%zu edge=%d] 连通域 %zu 个, 最大 %0.f px\n",
+        if (qwDebug()) fprintf(stderr, "[mask %zu/%zu edge=%d] %zu components, largest %0.f px\n",
                                mi + 1, masks.size(), (int)isEdge[mi], comps.size(),
                                comps.empty() ? 0.f : comps[0].area);
         for (auto& c : comps) {
@@ -861,10 +864,10 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
             }
         }
     }
-    if (qwDebug()) fprintf(stderr, "最优粗定位 %.3f\n", bestScore);
+    if (qwDebug()) fprintf(stderr, "best coarse score %.3f\n", bestScore);
     if (!found) return false;
 
-    // 映射回全分辨率并排序
+    // Map back to full resolution and sort
     float q8[8];
     Pt quad[4];
     for (int i = 0; i < 4; i++) {
@@ -876,7 +879,7 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
     orderPoints(q8, ordered);
     for (int i = 0; i < 4; i++) { quad[i].x = ordered[i * 2]; quad[i].y = ordered[i * 2 + 1]; }
 
-    // 边线精修
+    // refine against the actual edges
     {
         float s2 = std::min(1.f, 1600.f / (float)std::max(W, H));
         Img mid = s2 < 1.f ? resizeArea(grayFull, std::max(1, (int)lroundf(W * s2)),

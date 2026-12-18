@@ -62,10 +62,10 @@ int main(int argc, char** argv) {
     bool ok = ui.applyWarp(saved, err);
     check(ok, "回车变正成功");
     if (!ok) printf("     错误: %s\n", err.c_str());
-    check(!saved.empty() && fs::exists(saved), "生成了输出文件");
+    check(!saved.empty() && fs::exists(fs::u8path(saved)), "生成了输出文件");
     check(saved.find("_校正") != std::string::npos, "输出文件名带「_校正」");
 
-    if (!saved.empty() && fs::exists(saved)) {
+    if (!saved.empty() && fs::exists(fs::u8path(saved))) {
         // 输出尺寸应当和根据四边形估算的一致
         Img out = loadImageFile(saved.c_str());
         check(out.ok(), "输出文件能读回来");

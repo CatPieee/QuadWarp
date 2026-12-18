@@ -9,46 +9,12 @@
 #include <cstring>
 #include <filesystem>
 
-#ifdef _WIN32
-#  ifndef NOMINMAX
-#    define NOMINMAX
-#  endif
-#  define WIN32_LEAN_AND_MEAN
-#  include <windows.h>
-#endif
-
-namespace {
-
 namespace fs = std::filesystem;
 
-// 程序内部一律用 UTF-8 字符串表示路径；Windows 上与宽字符互转，
-// 不然中文文件名会按系统本地代码页解释成乱码，导致写出来的名字不对。
-fs::path pathFromUtf8(const std::string& s) {
-#ifdef _WIN32
-    if (s.empty()) return fs::path();
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0) return fs::path();
-    std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
-    return fs::path(w);
-#else
-    return fs::path(s);
-#endif
-}
-
-std::string pathToUtf8(const fs::path& p) {
-#ifdef _WIN32
-    std::wstring w = p.wstring();
-    if (w.empty()) return std::string();
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return std::string();
-    std::string s((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
-    return s;
-#else
-    return p.string();
-#endif
-}
+// 程序内部一律用 UTF-8 字符串表示路径。std::filesystem 在 Windows 上按系统
+// 本地代码页解释窄字符串，中文名会变乱码，所以进出一律走 u8path / u8string。
+fs::path pathFromUtf8(const std::string& s) { return fs::u8path(s); }
+std::string pathToUtf8(const fs::path& p) { return p.u8string(); }
 
 const uint32_t kBgApp     = 0xFFF2F2F4;
 const uint32_t kHair      = 0xFFD6D6DA;
@@ -344,7 +310,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     fs::path target;
     for (int i = 1; i < 1000; ++i) {
         std::string name = base + "_校正" + (i == 1 ? "" : std::to_string(i)) + ".png";
-        target = dir / name;
+        target = dir / pathFromUtf8(name);
         if (!fs::exists(target)) break;
     }
 

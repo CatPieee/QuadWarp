@@ -66,6 +66,12 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 
 <img src="examples/screenshot-en.png" width="760" alt="主界面（英文）">
 
+## 深色 / 浅色
+
+默认跟随系统外观，系统切换时窗口当场换色，不用重启。语言按钮左边的主题按钮按 `自动 → 浅色 → 深色` 循环；macOS 的视图菜单里也有同样的三项。启动时可以用 `QuadWarp --theme dark`（或 `light`、`auto`）固定一种。
+
+两套颜色都写在 `src/qw_theme.cpp`。macOS 通过 `NSApp.effectiveAppearance` 实时感知，Windows 读注册表 `AppsUseLightTheme` 并监听 `WM_SETTINGCHANGE`，Linux 读 `GTK_THEME`。
+
 ## 平台支持
 
 | | macOS | Windows | Linux |

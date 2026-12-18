@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "qw_core.h"
 #include "qw_i18n.h"
+#include "qw_theme.h"
 #include "qw_io.h"
 #include <string>
 #include <vector>
@@ -19,9 +20,15 @@ static double nowSec(void) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-static NSColor* RGB(int r, int g, int b) {
-    return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1];
+// Palette entry (0xAARRGGBB, same encoding as the draw commands) -> NSColor.
+static NSColor* COL(uint32_t c) {
+    return [NSColor colorWithSRGBRed:((c >> 16) & 0xFF) / 255.0
+                               green:((c >> 8) & 0xFF) / 255.0
+                                blue:(c & 0xFF) / 255.0
+                               alpha:((c >> 24) & 0xFF) / 255.0];
 }
+
+static BOOL systemPrefersDark(void);   // defined with the controller
 
 static NSTextField* mkLabel(NSString* text, CGFloat size, NSColor* color) {
     NSTextField* l = [NSTextField labelWithString:text];
@@ -91,7 +98,7 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)drawRect:(NSRect)dirty {
     CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
-    CGContextSetFillColorWithColor(ctx, RGB(20, 20, 22).CGColor);
+    CGContextSetFillColorWithColor(ctx, COL(qwColors().loupeBg).CGColor);
     CGContextFillRect(ctx, self.bounds);
     if (!_cg) return;
     size_t iw = CGImageGetWidth(_cg), ih = CGImageGetHeight(_cg);
@@ -383,13 +390,13 @@ static NSTextField* mkNumberField(id target) {
 // -- drawing
 - (void)drawRect:(NSRect)dirty {
     CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
-    CGContextSetFillColorWithColor(ctx, RGB(28, 28, 30).CGColor);
+    CGContextSetFillColorWithColor(ctx, COL(qwColors().panelBg).CGColor);
     CGContextFillRect(ctx, self.bounds);
 
     if (!_cg) {
         NSDictionary* attrs = @{
             NSFontAttributeName : [NSFont systemFontOfSize:15],
-            NSForegroundColorAttributeName : RGB(140, 140, 145)
+            NSForegroundColorAttributeName : COL(qwColors().panelSub)
         };
         NSString* text = TL("Drop an image here, or press ⌘O\n\nThen click the four corners you want squared up");
         NSSize sz = [text sizeWithAttributes:attrs];
@@ -420,7 +427,7 @@ static NSTextField* mkNumberField(id target) {
         } else {
             [ordered addObjectsFromArray:_pts];
         }
-        CGContextSetStrokeColorWithColor(ctx, RGB(0, 190, 255).CGColor);
+        CGContextSetStrokeColorWithColor(ctx, COL(qwColors().crosshair).CGColor);
         CGContextSetLineWidth(ctx, 1.6);
         if (_pts.count == 4) {
             CGContextSetLineDash(ctx, 0, NULL, 0);
@@ -455,7 +462,7 @@ static NSTextField* mkNumberField(id target) {
             NSString* t = [NSString stringWithFormat:@"%d × %d", (int)os.width, (int)os.height];
             NSDictionary* attrs = @{
                 NSFontAttributeName : [NSFont systemFontOfSize:11],
-                NSForegroundColorAttributeName : RGB(0, 200, 120)
+                NSForegroundColorAttributeName : COL(qwColors().hintText)
             };
             NSSize sz = [t sizeWithAttributes:attrs];
             [t drawAtPoint:NSMakePoint(c.x - sz.width / 2, c.y - sz.height / 2) withAttributes:attrs];
@@ -466,15 +473,16 @@ static NSTextField* mkNumberField(id target) {
     for (NSInteger i = 0; i < (NSInteger)_pts.count; i++) {
         NSPoint s = [self toScreen:_pts[i].pointValue];
         CGFloat r = (i == _sel) ? 7 : 5.5;
-        CGContextSetFillColorWithColor(ctx, (i == _sel ? RGB(255, 140, 0) : RGB(0, 160, 255)).CGColor);
+        CGContextSetFillColorWithColor(ctx, (i == _sel ? COL(qwColors().accent)
+                                                       : COL(qwColors().accent)).CGColor);
         CGContextFillEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
-        CGContextSetStrokeColorWithColor(ctx, RGB(255, 255, 255).CGColor);
+        CGContextSetStrokeColorWithColor(ctx, COL(qwColors().ring).CGColor);
         CGContextSetLineWidth(ctx, 1.6);
         CGContextStrokeEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
         NSString* n = [NSString stringWithFormat:@"%ld", (long)i + 1];
         NSDictionary* attrs = @{
             NSFontAttributeName : [NSFont boldSystemFontOfSize:10],
-            NSForegroundColorAttributeName : RGB(255, 255, 255)
+            NSForegroundColorAttributeName : COL(qwColors().pointLabel)
         };
         [n drawAtPoint:NSMakePoint(s.x + r + 3, s.y - r - 12) withAttributes:attrs];
     }
@@ -501,7 +509,7 @@ static NSTextField* mkNumberField(id target) {
     CGRect src = CGRectMake(target.x - half, target.y - half, half * 2, half * 2);
 
     CGContextSaveGState(ctx);
-    CGContextSetFillColorWithColor(ctx, RGB(20, 20, 22).CGColor);
+    CGContextSetFillColorWithColor(ctx, COL(qwColors().loupeBg).CGColor);
     CGContextFillRect(ctx, box);
     CGImageRef sub = CGImageCreateWithImageInRect(_cg, src);
     if (sub) {
@@ -521,7 +529,7 @@ static NSTextField* mkNumberField(id target) {
     CGContextAddLineToPoint(ctx, CGRectGetMaxX(box), CGRectGetMidY(box));
     CGContextStrokePath(ctx);
 
-    CGContextSetStrokeColorWithColor(ctx, RGB(0, 190, 255).CGColor);
+    CGContextSetStrokeColorWithColor(ctx, COL(qwColors().crosshair).CGColor);
     CGContextSetLineWidth(ctx, 1.2);
     CGContextStrokeRect(ctx, box);
 }
@@ -593,7 +601,6 @@ static NSTextField* mkNumberField(id target) {
                                            defer:NO];
     // The window paints its own light background, so keep AppKit controls in light mode
     // as well -- otherwise dark mode turns every button into invisible grey text.
-    _win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     _win.title = [NSString stringWithFormat:@"%@ — %@%@", TL("Result"), _base, TL("_rectified")];
     _win.delegate = self;
     _win.releasedWhenClosed = NO;
@@ -700,6 +707,7 @@ static NSTextField* mkNumberField(id target) {
     NSPopUpButton* _popup;
     NSTextField *_fldW, *_fldH, *_status, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
+    NSButton *_btnLang, *_btnTheme;
     NSString* _outBase;
     NSString* _lastDir;
     int _mode;              // 0 auto / 1 free / 2 ratio
@@ -736,6 +744,11 @@ static const int kRatioCount = 11;
 - (void)applicationDidFinishLaunching:(NSNotification*)note {
     [self buildMenu];
     [self buildWindow];
+    // Follow the system live: the palette is ours, so a flip needs a repaint.
+    [NSApp addObserver:self
+            forKeyPath:@"effectiveAppearance"
+               options:NSKeyValueObservingOptionNew
+               context:NULL];
     if (getenv("QW_TIMING")) fprintf(stderr, "launch to window %.0f ms\n", (nowSec() - gT0) * 1000);
     [NSApp activateIgnoringOtherApps:YES];
     // opened from the command line or by dropping a file on the icon
@@ -913,6 +926,27 @@ static const int kRatioCount = 11;
     NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:TL("View")];
     mi = [viewMenu addItemWithTitle:TL("Fit to window") action:@selector(doFit:) keyEquivalent:@"f"];
     mi.target = self;
+    mi = [viewMenu addItemWithTitle:TL("Theme: Auto") action:@selector(menuTheme:) keyEquivalent:@""];
+    mi.target = self;
+    mi.tag = QW_THEME_AUTO;
+    mi.state = (qwThemeMode() == QW_THEME_AUTO) ? NSControlStateValueOn : NSControlStateValueOff;
+    mi = [viewMenu addItemWithTitle:TL("Theme: Light") action:@selector(menuTheme:) keyEquivalent:@""];
+    mi.target = self;
+    mi.tag = QW_THEME_LIGHT;
+    mi.state = (qwThemeMode() == QW_THEME_LIGHT) ? NSControlStateValueOn : NSControlStateValueOff;
+    mi = [viewMenu addItemWithTitle:TL("Theme: Dark") action:@selector(menuTheme:) keyEquivalent:@""];
+    mi.target = self;
+    mi.tag = QW_THEME_DARK;
+    mi.state = (qwThemeMode() == QW_THEME_DARK) ? NSControlStateValueOn : NSControlStateValueOff;
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    mi = [viewMenu addItemWithTitle:TL("Auto-detect on load") action:@selector(menuToggle:) keyEquivalent:@""];
+    mi.target = self;
+    mi.tag = 1;
+    mi.state = _chkAuto.state ? NSControlStateValueOn : NSControlStateValueOff;
+    mi = [viewMenu addItemWithTitle:TL("Live preview") action:@selector(menuToggle:) keyEquivalent:@""];
+    mi.target = self;
+    mi.tag = 2;
+    mi.state = _chkPrev.state ? NSControlStateValueOn : NSControlStateValueOff;
     viewItem.submenu = viewMenu;
 
     NSMenuItem* procItem = [NSMenuItem new];
@@ -930,25 +964,28 @@ static const int kRatioCount = 11;
 }
 
 - (void)buildWindow {
-    _win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1240, 840)
+    _win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1360, 840)
                                        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                          backing:NSBackingStoreBuffered
                                            defer:NO];
-    _win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    qwSetSystemDark(systemPrefersDark() ? true : false);
+    _win.appearance = [NSAppearance appearanceNamed:(qwTheme() == QW_THEME_DARK
+                                                        ? NSAppearanceNameDarkAqua
+                                                        : NSAppearanceNameAqua)];
     _win.title = TL("QuadWarp");
     _win.delegate = self;
-    _win.minSize = NSMakeSize(1120, 620);
+    _win.minSize = NSMakeSize(1080, 620);
     _win.acceptsMouseMovedEvents = YES;
     [_win setFrameAutosaveName:@"QuadWarpNative"];
 
-    NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1240, 840)];
+    NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1360, 840)];
     _win.contentView = root;
 
     // top toolbar
-    _toolbar = [[NSView alloc] initWithFrame:NSMakeRect(0, 796, 1240, 44)];
+    _toolbar = [[NSView alloc] initWithFrame:NSMakeRect(0, 796, 1360, 44)];
     _toolbar.wantsLayer = YES;
-    _toolbar.layer.backgroundColor = RGB(242, 242, 244).CGColor;
+    _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
     [root addSubview:_toolbar];
 
     _btnOpen = mkButton(TL("Open"), self, @selector(doOpen:));
@@ -977,16 +1014,19 @@ static const int kRatioCount = 11;
     _btnFit = mkButton(TL("Fit"), self, @selector(doFit:));
     _chkAuto = mkCheck(TL("Auto-detect on load"), self, @selector(chkChanged:), YES);
     _chkPrev = mkCheck(TL("Live preview"), self, @selector(chkChanged:), YES);
+    _btnLang = mkButton([NSString stringWithUTF8String:qwOtherLanguageLabel()], self, @selector(doLang:));
+    _btnLang.toolTip = TL("Interface language");
+    _btnTheme = mkButton(TL(qwThemeModeName()), self, @selector(doTheme:));
+    _btnTheme.toolTip = TL("Theme: Auto, Light, Dark");
 
     _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, _ratioLabel,
                                               _popup, _wLabel, _fldW, _hLabel, _fldH, _btnWarp,
-                                              _btnDetect, _btnClear, _btnFit, nil];
+                                              _btnDetect, _btnClear, _btnFit, _btnLang,
+                                              _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
-    [_toolbar addSubview:_chkAuto];
-    [_toolbar addSubview:_chkPrev];
 
     // canvas
-    _canvas = [[QWCanvas alloc] initWithFrame:NSMakeRect(0, 26, 1240, 770)];
+    _canvas = [[QWCanvas alloc] initWithFrame:NSMakeRect(0, 26, 1360, 770)];
     [root addSubview:_canvas];
 
     __weak QWController* weakSelf = self;
@@ -999,26 +1039,27 @@ static const int kRatioCount = 11;
     // preview panel
     _panel = [[NSView alloc] initWithFrame:NSMakeRect(904, 26, 336, 770)];
     _panel.wantsLayer = YES;
-    _panel.layer.backgroundColor = RGB(35, 35, 38).CGColor;
+    _panel.layer.backgroundColor = COL(qwColors().panelBg).CGColor;
     _panel.hidden = YES;
     [root addSubview:_panel];
-    _prevCap = mkLabel(TL("Preview"), 12, RGB(221, 221, 221));
+    _prevCap = mkLabel(TL("Preview"), 12, COL(qwColors().panelText));
     _prevCap.font = [NSFont boldSystemFontOfSize:12];
     _prevCap.frame = NSMakeRect(12, 748, 200, 18);
     [_panel addSubview:_prevCap];
     _preview = [[QWPreviewView alloc] initWithFrame:NSMakeRect(12, 42, 312, 694)];
     [_panel addSubview:_preview];
-    _prevInfo = mkLabel(@"", 11, RGB(153, 153, 153));
+    _prevInfo = mkLabel(@"", 11, COL(qwColors().panelSub));
     _prevInfo.alignment = NSTextAlignmentCenter;
     _prevInfo.frame = NSMakeRect(12, 14, 312, 18);
     [_panel addSubview:_prevInfo];
 
     // status bar
     _status = mkLabel(TL("⌘O to open an image, then click the four corners in any order"), 11,
-                      [NSColor secondaryLabelColor]);
+                      COL(qwColors().muted));
     _status.frame = NSMakeRect(12, 6, 1200, 16);
     [root addSubview:_status];
 
+    [self followSystemTheme];
     [self layoutAll];
     [_win makeKeyAndOrderFront:nil];
     [_win makeFirstResponder:_canvas];
@@ -1029,6 +1070,95 @@ static const int kRatioCount = 11;
                                                object:_win];
 }
 - (NSWindow*)window_ { return _win; }
+
+// -- theme
+// System preference, as reported by the app (not by our own window, which may be forced).
+static BOOL systemPrefersDark(void) {
+    NSAppearanceName best = [NSApp.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+// Tell the shared palette about the system, then repaint everything we colour ourselves.
+- (void)followSystemTheme {
+    qwSetSystemDark(systemPrefersDark() ? true : false);
+    [self applyTheme];
+}
+
+- (void)applyTheme {
+    const BOOL dark = qwTheme() == QW_THEME_DARK;
+    _win.appearance = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua
+                                                          : NSAppearanceNameAqua)];
+    _toolbar.layer.backgroundColor = COL(qwColors().appBg).CGColor;
+    _panel.layer.backgroundColor = COL(qwColors().panelBg).CGColor;
+    _status.textColor = COL(qwColors().muted);
+    _prevCap.textColor = COL(qwColors().panelText);
+    _prevInfo.textColor = COL(qwColors().panelSub);
+    _btnTheme.title = TL(qwThemeModeName());
+    [_canvas setNeedsDisplay:YES];
+    [_preview setNeedsDisplay:YES];
+    [self layoutAll];
+}
+
+- (void)observeValueForKeyPath:(NSString*)key ofObject:(id)obj change:(NSDictionary*)ch
+                       context:(void*)ctx {
+    if ([key isEqualToString:@"effectiveAppearance"]) {
+        // Seconds after the system flips, keep Auto in sync and let forced modes stay put.
+        qwSetSystemDark(systemPrefersDark() ? true : false);
+        if (qwThemeMode() == QW_THEME_AUTO) [self applyTheme];
+        return;
+    }
+    [super observeValueForKeyPath:key ofObject:obj change:ch context:ctx];
+}
+
+- (void)menuTheme:(NSMenuItem*)item {
+    qwSetTheme((int)item.tag);
+    [self applyTheme];
+    [self buildMenu];   // refresh the tick marks
+}
+
+- (void)menuToggle:(NSMenuItem*)item {
+    NSButton* box = (item.tag == 1) ? _chkAuto : _chkPrev;
+    box.state = box.state ? NSControlStateValueOff : NSControlStateValueOn;
+    item.state = box.state;
+    [self chkChanged:box];
+}
+
+- (void)doTheme:(id)sender {
+    qwCycleTheme();
+    [self applyTheme];
+    [self setStatus:(qwThemeMode() == QW_THEME_AUTO ? TL("Auto") : TL(qwThemeModeName()))];
+}
+
+- (void)doLang:(id)sender {
+    qwSetLanguage(qwLanguage() == QW_LANG_ZH ? QW_LANG_EN : QW_LANG_ZH);
+    [self retitle];
+    [self layoutAll];
+}
+
+// Every visible string again, after a language switch.
+- (void)retitle {
+    _btnOpen.title = TL("Open");
+    _btnPaste.title = TL("Paste");
+    _btnNew.title = TL("New");
+    _btnWarp.title = TL("Warp ▶");
+    _btnDetect.title = TL("Smart detect");
+    _btnClear.title = TL("Clear points");
+    _btnFit.title = TL("Fit");
+    _chkAuto.title = TL("Auto-detect on load");
+    _chkPrev.title = TL("Live preview");
+    _ratioLabel.stringValue = TL("Output size");
+    _wLabel.stringValue = TL("Width");
+    _hLabel.stringValue = TL("Height");
+    _prevCap.stringValue = TL("Preview");
+    _btnLang.title = [NSString stringWithUTF8String:qwOtherLanguageLabel()];
+    _btnTheme.title = TL(qwThemeModeName());
+    const NSInteger keep = _popup.indexOfSelectedItem;
+    [_popup removeAllItems];
+    for (int i = 0; i < kRatioCount; i++) [_popup addItemWithTitle:ratioName(i)];
+    if (keep >= 0) [_popup selectItemAtIndex:keep];
+    [self buildMenu];
+}
 
 - (void)windowResized:(NSNotification*)n { [self layoutAll]; }
 
@@ -1044,12 +1174,7 @@ static const int kRatioCount = 11;
     _prevCap.frame = NSMakeRect(12, panelH - 28, panelW - 24, 18);
     _status.frame = NSMakeRect(12, 6, sz.width - 400, 16);
 
-    CGFloat cy = 12;
-    CGFloat wPrev = _chkPrev.fittingSize.width, wAuto = _chkAuto.fittingSize.width;
-    CGFloat prevX = sz.width - wPrev - 12;
-    CGFloat autoX = prevX - wAuto - 18;
-    _chkPrev.frame = NSMakeRect(prevX, cy, wPrev, 20);
-    _chkAuto.frame = NSMakeRect(autoX, cy, wAuto, 20);
+    // The two on/off options live in the View menu, so the bar is all buttons.
 
     // Every control takes its natural text width, so neither language gets crowded
     const CGFloat spacing = 6;
@@ -1066,7 +1191,7 @@ static const int kRatioCount = 11;
         need += w + spacing;
     }
     // If it really does not fit, squeeze only the ratio popup and keep the rest readable
-    CGFloat avail = autoX - 10 - 10;
+    CGFloat avail = sz.width - 20;
     if (need > avail) {
         CGFloat cut = need - avail;
         for (NSUInteger i = 0; i < n && cut > 0; i++) {
@@ -1457,9 +1582,14 @@ int main(int argc, char** argv) {
         NSString* pref = NSLocale.preferredLanguages.firstObject;
         qwSetLanguage(pref.length ? ([pref hasPrefix:@"zh"] ? QW_LANG_ZH : QW_LANG_EN)
                                   : QW_LANG_AUTO);
-        for (int i = 1; i + 1 < argc; ++i)
+        for (int i = 1; i + 1 < argc; ++i) {
             if (strcmp(argv[i], "--lang") == 0)
                 qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);
+            if (strcmp(argv[i], "--theme") == 0)
+                qwSetTheme(strncmp(argv[i + 1], "dark", 4) == 0 ? QW_THEME_DARK
+                           : strncmp(argv[i + 1], "light", 5) == 0 ? QW_THEME_LIGHT
+                                                                  : QW_THEME_AUTO);
+        }
 
         NSApplication* app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];

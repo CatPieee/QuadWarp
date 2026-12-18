@@ -156,9 +156,18 @@ const Entry kTable[] = {
     {"All files (*.*)", "所有文件 (*.*)"},
     {"Warning: no usable font found, UI text will be missing\n", "警告：没找到可用字体，界面文字会缺失\n"},
 
-    // ---- language toggle ----
+    // ---- language and theme toggles ----
     {"Interface language: English", "界面语言：英文"},
     {"Interface language: Chinese", "界面语言：中文"},
+    {"Light", "浅色"},
+    {"Dark", "深色"},
+    {"Light theme", "浅色主题"},
+    {"Dark theme", "深色主题"},
+    {"Theme follows the system", "主题跟随系统"},
+    {"Theme", "主题"},
+    {"Theme: Auto", "主题：跟随系统"},
+    {"Theme: Light", "主题：浅色"},
+    {"Theme: Dark", "主题：深色"},
 
     // ---- self-test ----
     {"%ld/4 corners set, any order; right-click to remove a point",

@@ -135,7 +135,8 @@ private:
 
     float _zoom = 1.0f, _panX = 0, _panY = 0;
 
-    QwRect _rOpen, _rPaste, _rNew, _rDetect, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rCanvas, _rPanel;
+    QwRect _rOpen, _rPaste, _rNew, _rDetect, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
+    QwRect _rCanvas, _rPanel;
     int _hoverBtn = -1, _pressBtn = -1;
 
     int _w = 1240, _h = 840;

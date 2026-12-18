@@ -27,6 +27,14 @@ Chinese at any time. The app follows the system language on start; `--lang en` o
 `--lang zh` forces one. The UI language also sets the export suffix: English UI writes
 `_rectified`, Chinese UI writes `_校正`.
 
+**Theme**: the app follows the system light/dark setting and repaints live when it
+changes. The button left of the language switch cycles `Auto → Light → Dark`, and the
+View menu carries the same three choices. `--theme dark`, `--theme light` or
+`--theme auto` pins it for one run.
+
+On macOS the two on/off options (**Auto-detect on load**, **Live preview**) sit in the
+View menu; the toolbar keeps the buttons only.
+
 ## Detection
 
 When an image is opened or pasted (**Auto-detect on load** is on by default), the app

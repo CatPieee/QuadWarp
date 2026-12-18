@@ -38,6 +38,10 @@ The interface (English), four handles snapped to the paper corners, live preview
 
 <img src="examples/screenshot-en.png" width="760" alt="Main window, English interface">
 
+Dark mode, same window:
+
+<img src="examples/screenshot-dark.png" width="760" alt="Main window in dark mode">
+
 ## What it does
 
 Load a photo of a page, a screen, a business card or a receipt that was shot at an angle, click its four corners, and the app applies a projective transform to turn that quadrilateral into a proper rectangle — at the original resolution, saved as PNG or JPEG.
@@ -61,6 +65,12 @@ No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa,
 English and Chinese, switchable at any time with the button at the right end of the toolbar (`EN` / `中文`) — no restart. The app starts in the language of your system; force one with `QuadWarp --lang en` or `--lang zh`.
 
 The choice also changes the exported file name: English UI saves `<original-name>_rectified.png`, Chinese UI saves `<原图名>_校正.png`. The bundle, the executable and the Dock entry are all called `QuadWarp`.
+
+## Light and dark
+
+The app follows the system appearance by default, and never restarts for it. The button next to the language switch cycles `Auto → Light → Dark`; the same three choices are in the View menu (`Theme: Auto / Light / Dark` on macOS, the toolbar button elsewhere). `QuadWarp --theme dark` (or `light`, `auto`) forces one at launch.
+
+Both palettes are defined in `src/qw_theme.cpp`. macOS reports the preference through `NSApp.effectiveAppearance` and flips live; Windows reads `AppsUseLightTheme` from the registry and listens for `WM_SETTINGCHANGE`; Linux reads the `GTK_THEME` hint.
 
 ## Platforms
 
@@ -170,6 +180,8 @@ resources/AppIcon.icns      app icon
 resources/Info.plist.in     Info.plist template
 src/qw_i18n.cpp             English/Chinese string table and language detection
 include/qw_i18n.h           its interface
+src/qw_theme.cpp            light/dark palettes, mode state, system hint
+include/qw_theme.h          its interface
 scripts/build.sh            one-shot macOS build script (works without CMake)
 scripts/make_dmg.sh         build + package dist/QuadWarp-<ver>-macOS.dmg
 .github/workflows/          CI: build/test on three platforms; tag v* publishes releases

@@ -22,6 +22,7 @@
 
 #include "qw_ui_model.h"
 #include "qw_i18n.h"
+#include "qw_theme.h"
 
 namespace {
 
@@ -339,9 +340,18 @@ int main(int argc, char** argv) {
                           CopyFromParent, InputOutput, CopyFromParent,
                           CWBackPixel | CWEventMask, &swa);
     qwSetLanguage(QW_LANG_AUTO);
-    for (int i = 1; i + 1 < argc; ++i)
+    for (int i = 1; i + 1 < argc; ++i) {
         if (strcmp(argv[i], "--lang") == 0)
             qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);
+        if (strcmp(argv[i], "--theme") == 0)
+            qwSetTheme(strncmp(argv[i + 1], "dark", 4) == 0 ? QW_THEME_DARK
+                       : strncmp(argv[i + 1], "light", 5) == 0 ? QW_THEME_LIGHT : QW_THEME_AUTO);
+    }
+    // GNOME and friends announce the dark preference through GTK_THEME.
+    {
+        const char* gtk = getenv("GTK_THEME");
+        qwSetSystemDark(gtk && strstr(gtk, "dark") != nullptr);
+    }
     setTitle(g.dpy, g.win, T("QuadWarp"));
     g.gc = XCreateGC(g.dpy, g.win, 0, nullptr);
     g.wmDelete = XInternAtom(g.dpy, "WM_DELETE_WINDOW", False);

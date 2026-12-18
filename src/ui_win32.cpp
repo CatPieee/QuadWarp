@@ -24,12 +24,51 @@
 
 #include "qw_ui_model.h"
 #include "qw_i18n.h"
+#include "qw_theme.h"
 
 namespace {
 
 QwUi* gUi = nullptr;
 HWND gWnd = nullptr;
 bool gFirstActivate = true;
+
+// ---------------- theme ----------------
+
+// Windows keeps the light/dark choice for apps in the registry; 0 means dark.
+bool systemPrefersDark() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
+                      KEY_READ, &key) != ERROR_SUCCESS)
+        return false;
+    DWORD light = 1, size = sizeof(light), type = 0;
+    RegQueryValueExW(key, L"AppsUseLightTheme", nullptr, &type, (LPBYTE)&light, &size);
+    RegCloseKey(key);
+    return light == 0;
+}
+
+// Ask DWM for a dark title bar so the frame matches the client area.
+void applyTitleBarTheme(HWND hwnd) {
+    typedef HRESULT(WINAPI * SetAttrFn)(HWND, DWORD, LPCVOID, DWORD);
+    static SetAttrFn setAttr = nullptr;
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll"))
+            setAttr = (SetAttrFn)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    }
+    if (!setAttr) return;
+    BOOL dark = qwTheme() == QW_THEME_DARK;
+    setAttr(hwnd, 20, &dark, sizeof(dark));   // DWMWA_USE_IMMERSIVE_DARK_MODE
+}
+
+void requestRedraw();
+
+// Repaint with the palette that is now active.
+void refreshTheme(HWND hwnd) {
+    applyTitleBarTheme(hwnd);
+    requestRedraw();
+}
 
 // ---------------- encoding ----------------
 
@@ -411,6 +450,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_ERASEBKGND:
             return 1;
+        case WM_SETTINGCHANGE:
+            // The user flipped the Windows theme: re-read it and repaint either way.
+            if (!lp || !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet")) {
+                qwSetSystemDark(systemPrefersDark());
+                if (gUi) gUi->layout();
+                refreshTheme(hwnd);
+            }
+            return 0;
         case WM_SIZE:
             if (gUi) {
                 gUi->resize(LOWORD(lp), HIWORD(lp));
@@ -532,6 +579,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         for (int i = 1; av && i + 1 < argc; ++i)
             if (!wcscmp(av[i], L"--lang"))
                 qwSetLanguage(!_wcsnicmp(av[i + 1], L"en", 2) ? QW_LANG_EN : QW_LANG_ZH);
+            if (!wcscmp(av[i], L"--theme"))
+                qwSetTheme(!_wcsnicmp(av[i + 1], L"dark", 4) ? QW_THEME_DARK
+                           : !_wcsnicmp(av[i + 1], L"light", 5) ? QW_THEME_LIGHT
+                                                                : QW_THEME_AUTO);
         if (av) LocalFree(av);
     }
     std::wstring title = trw("QuadWarp");
@@ -543,6 +594,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     GetClientRect(gWnd, &rc);
     ui.resize(rc.right, rc.bottom);
+    qwSetSystemDark(systemPrefersDark());
+    applyTitleBarTheme(gWnd);
     ShowWindow(gWnd, SW_SHOW);
     UpdateWindow(gWnd);
 

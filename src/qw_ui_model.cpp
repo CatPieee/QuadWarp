@@ -2,6 +2,7 @@
 #include "qw_ui_model.h"
 #include "qw_io.h"
 #include "qw_i18n.h"
+#include "qw_theme.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,17 +21,8 @@ namespace {
 fs::path pathFromUtf8(const std::string& s) { return fs::u8path(s); }
 std::string pathToUtf8(const fs::path& p) { return p.u8string(); }
 
-const uint32_t kBgApp     = 0xFFF2F2F4;
-const uint32_t kHair      = 0xFFD6D6DA;
-const uint32_t kBtnBg     = 0xFFFFFFFF;
-const uint32_t kBtnBorder = 0xFFC9C9CE;
-const uint32_t kBtnText   = 0xFF1D1D1F;
-const uint32_t kMuted     = 0xFF6E6E73;
-const uint32_t kPanelBg   = 0xFF232326;
-const uint32_t kPanelText = 0xFFDDDDDD;
-const uint32_t kPanelSub  = 0xFF8A8A8E;
-const uint32_t kAccent    = 0xFFFF7A00;
-const uint32_t kWhite     = 0xFFFFFFFF;
+// Palette of the active theme (light/dark, following the system by default).
+const QwColors& C() { return qwColors(); }
 
 const float kToolbarH = 46.f;
 const float kStatusH  = 28.f;
@@ -98,6 +90,11 @@ void QwUi::layout() {
     const char* langLabel = qwOtherLanguageLabel();
     float lw = textW(langLabel, 12) + 22.f;
     _rLang = {_rRatio.x - 8 - lw, y, lw, hgt};
+
+    // Theme toggle: shows the current mode (Auto / Light / Dark).
+    const char* themeLabel = T(qwThemeModeName());
+    float tw = std::max(46.f, textW(themeLabel, 12) + 22.f);
+    _rTheme = {_rLang.x - 8 - tw, y, tw, hgt};
 }
 
 void QwUi::fitParams(float& scale, float& ox, float& oy) const {
@@ -402,6 +399,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         else if (_rFit.has(x, y)) _pressBtn = 6;
         else if (_rRatio.has(x, y)) _pressBtn = 7;
         else if (_rLang.has(x, y)) _pressBtn = 8;
+        else if (_rTheme.has(x, y)) _pressBtn = 9;
         return;
     }
     if (!_src.ok()) return;
@@ -481,6 +479,7 @@ void QwUi::mouseUp(float x, float y) {
         else if (_rFit.has(x, y)) b = 6;
         else if (_rRatio.has(x, y)) b = 7;
         else if (_rLang.has(x, y)) b = 8;
+        else if (_rTheme.has(x, y)) b = 9;
         if (b == _pressBtn) {
             switch (b) {
                 case 0: _req = QW_REQ_OPEN; break;
@@ -511,6 +510,15 @@ void QwUi::mouseUp(float x, float y) {
                     setStatus(qwLanguage() == QW_LANG_ZH ? T("Interface language: Chinese")
                                                          : T("Interface language: English"));
                     if (_pts.size() == 4) pointsChanged();
+                    _dirty = true;
+                    break;
+                }
+                case 9: {   // theme: Auto -> Light -> Dark -> Auto
+                    qwCycleTheme();
+                    layout();
+                    const int mode = qwTheme() == QW_THEME_DARK ? 2 : (qwTheme() == QW_THEME_LIGHT ? 1 : 0);
+                    setStatus(mode == 2 ? T("Dark theme")
+                                        : (mode == 1 ? T("Light theme") : T("Theme follows the system")));
                     _dirty = true;
                     break;
                 }
@@ -601,12 +609,12 @@ void QwUi::build(std::vector<QwCmd>& out) {
         c2.text = s; c2.align = align; out.push_back(c2);
     };
 
-    rect(0, 0, (float)_w, (float)_h, kBgApp);
-    rect(0, 0, _rCanvas.w, kToolbarH, kBgApp);
-    rect(0, kToolbarH - 1, (float)_w, 1, kHair);
+    rect(0, 0, (float)_w, (float)_h, C().appBg);
+    rect(0, 0, _rCanvas.w, kToolbarH, C().appBg);
+    rect(0, kToolbarH - 1, (float)_w, 1, C().hair);
 
     // canvas
-    rect(_rCanvas.x, _rCanvas.y, _rCanvas.w, _rCanvas.h, kPanelBg);
+    rect(_rCanvas.x, _rCanvas.y, _rCanvas.w, _rCanvas.h, C().panelBg);
     if (_src.ok()) {
         float s, ox, oy;
         fitParams(s, ox, oy);
@@ -625,14 +633,14 @@ void QwUi::build(std::vector<QwCmd>& out) {
             imgToScreen(_pts[i].x, _pts[i].y, x1, y1);
             imgToScreen(_pts[i + 1].x, _pts[i + 1].y, x2, y2);
             QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
-            ln.color = kAccent; ln.r = 1.6f; out.push_back(ln);
+            ln.color = C().accent; ln.r = 1.6f; out.push_back(ln);
         }
         if (_pts.size() == 4) {
             float x1, y1, x2, y2;
             imgToScreen(_pts[3].x, _pts[3].y, x1, y1);
             imgToScreen(_pts[0].x, _pts[0].y, x2, y2);
             QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
-            ln.color = kAccent; ln.r = 1.6f; out.push_back(ln);
+            ln.color = C().accent; ln.r = 1.6f; out.push_back(ln);
         }
 
         // handles
@@ -641,23 +649,23 @@ void QwUi::build(std::vector<QwCmd>& out) {
             imgToScreen(_pts[i].x, _pts[i].y, sx, sy);
             bool sel = ((int)i == _sel);
             QwCmd ring; ring.kind = QW_RING; ring.x = sx; ring.y = sy;
-            ring.r = sel ? 10.f : 9.f; ring.x2 = 2.5f; ring.color = kWhite;
+            ring.r = sel ? 10.f : 9.f; ring.x2 = 2.5f; ring.color = C().ring;
             out.push_back(ring);
             QwCmd disc; disc.kind = QW_DISC; disc.x = sx; disc.y = sy;
-            disc.r = sel ? 6.5f : 5.f; disc.color = kAccent;
+            disc.r = sel ? 6.5f : 5.f; disc.color = C().accent;
             out.push_back(disc);
         }
     } else {
         float cx = _rCanvas.x + _rCanvas.w * 0.5f, cy = _rCanvas.y + _rCanvas.h * 0.5f;
-        text(cx, cy - 30, T("Click Open (Ctrl+O) in the top-left corner to pick an image"), 15, 0xFF9A9A9E, 1);
-        text(cx, cy, T("You can also pass an image path as a launch argument"), 13, 0xFF6E6E73, 1);
+        text(cx, cy - 30, T("Click Open (Ctrl+O) in the top-left corner to pick an image"), 15, C().panelSub, 1);
+        text(cx, cy, T("You can also pass an image path as a launch argument"), 13, C().panelSub, 1);
     }
 
     // preview panel on the right
     float px = _rPanel.x, py = _rPanel.y;
-    rect(px, py, _rPanel.w, _rPanel.h, kPanelBg);
-    rect(px - 1, py, 1, _rPanel.h, 0xFF141416);
-    text(px + 14, py + 10, T("Preview"), 12, kPanelText, 0);
+    rect(px, py, _rPanel.w, _rPanel.h, C().panelBg);
+    rect(px - 1, py, 1, _rPanel.h, C().panelEdge);
+    text(px + 14, py + 10, T("Preview"), 12, C().panelText, 0);
 
     if (_hasPrev && _prev.ok()) {
         float availW = _rPanel.w - 28.f, availH = _rPanel.h - 90.f;
@@ -673,14 +681,14 @@ void QwUi::build(std::vector<QwCmd>& out) {
         out.push_back(c2);
     } else {
         float cx = px + _rPanel.w * 0.5f, cy = py + _rPanel.h * 0.5f;
-        text(cx, cy - 8, _src.ok() ? T("Preview appears once four corners are set") : T("No image yet"), 12, kPanelSub, 1);
+        text(cx, cy - 8, _src.ok() ? T("Preview appears once four corners are set") : T("No image yet"), 12, C().panelSub, 1);
     }
     if (_pts.size() == 4) {
         int ow, oh;
         outSize(ow, oh);
         char info[128];
         snprintf(info, sizeof info, T("Output %d × %d"), ow, oh);
-        text(px + _rPanel.w * 0.5f, _rPanel.y + _rPanel.h - 26, info, 11, kPanelSub, 1);
+        text(px + _rPanel.w * 0.5f, _rPanel.y + _rPanel.h - 26, info, 11, C().panelSub, 1);
     }
 
     // toolbar buttons
@@ -693,28 +701,34 @@ void QwUi::build(std::vector<QwCmd>& out) {
     snprintf(ratioLabel, sizeof ratioLabel, T("Ratio: %s"), T(kRatioNames[_ratioIdx]));
 
     for (auto& b : bs) {
-        uint32_t bg = (_hoverBtn == b.id && !b.disabled) ? 0xFFE8E8EC : kBtnBg;
+        uint32_t bg = (_hoverBtn == b.id && !b.disabled) ? C().btnHover : C().btnBg;
         rect(b.r.x, b.r.y, b.r.w, b.r.h, bg);
-        frame(b.r.x, b.r.y, b.r.w, b.r.h, kBtnBorder);
+        frame(b.r.x, b.r.y, b.r.w, b.r.h, C().btnBorder);
         text(b.r.x + b.r.w * 0.5f, b.r.y + (b.r.h - 12) * 0.5f, b.label, 12,
-             b.disabled ? 0xFFB0B0B6 : kBtnText, 1);
+             b.disabled ? C().btnTextOff : C().btnText, 1);
     }
     rect(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h,
-         _hoverBtn == 7 ? 0xFFE8E8EC : kBtnBg);
-    frame(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h, kBtnBorder);
+         _hoverBtn == 7 ? C().btnHover : C().btnBg);
+    frame(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h, C().btnBorder);
     text(_rRatio.x + _rRatio.w * 0.5f, _rRatio.y + (_rRatio.h - 12) * 0.5f, ratioLabel, 12,
-         kBtnText, 1);
+         C().btnText, 1);
 
     // language toggle
-    rect(_rLang.x, _rLang.y, _rLang.w, _rLang.h, _hoverBtn == 8 ? 0xFFE8E8EC : kBtnBg);
-    frame(_rLang.x, _rLang.y, _rLang.w, _rLang.h, kBtnBorder);
+    rect(_rLang.x, _rLang.y, _rLang.w, _rLang.h, _hoverBtn == 8 ? C().btnHover : C().btnBg);
+    frame(_rLang.x, _rLang.y, _rLang.w, _rLang.h, C().btnBorder);
     text(_rLang.x + _rLang.w * 0.5f, _rLang.y + (_rLang.h - 12) * 0.5f,
-         qwOtherLanguageLabel(), 12, kBtnText, 1);
+         qwOtherLanguageLabel(), 12, C().btnText, 1);
+
+    // theme toggle
+    rect(_rTheme.x, _rTheme.y, _rTheme.w, _rTheme.h, _hoverBtn == 9 ? C().btnHover : C().btnBg);
+    frame(_rTheme.x, _rTheme.y, _rTheme.w, _rTheme.h, C().btnBorder);
+    text(_rTheme.x + _rTheme.w * 0.5f, _rTheme.y + (_rTheme.h - 12) * 0.5f,
+         T(qwThemeModeName()), 12, C().btnText, 1);
 
     // status bar
-    rect(0, (float)_h - kStatusH, (float)_w, kStatusH, kBgApp);
-    rect(0, (float)_h - kStatusH, (float)_w, 1, kHair);
-    text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, kMuted, 0);
+    rect(0, (float)_h - kStatusH, (float)_w, kStatusH, C().appBg);
+    rect(0, (float)_h - kStatusH, (float)_w, 1, C().hair);
+    text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, C().muted, 0);
 
     if (_chOpen) chooserDraw(out);
 }
@@ -817,11 +831,11 @@ void QwUi::chooserDraw(std::vector<QwCmd>& out) {
     float pw = clampf(_w * 0.62f, 460.f, 780.f);
     float ph = clampf(_h * 0.66f, 320.f, 620.f);
     _chPanel = {(_w - pw) * 0.5f, (_h - ph) * 0.5f, pw, ph};
-    rect(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, 0xFF2A2A2E);
-    frame(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, 0xFF3E3E44);
+    rect(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, C().chooserBg);
+    frame(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, C().panelEdge);
 
-    text(_chPanel.x + 16, _chPanel.y + 12, T("Open image"), 13, 0xFFFFFFFF, 0);
-    text(_chPanel.x + 16, _chPanel.y + 32, _chDir.c_str(), 11, 0xFF9A9A9E, 0);
+    text(_chPanel.x + 16, _chPanel.y + 12, T("Open image"), 13, C().chooserText, 0);
+    text(_chPanel.x + 16, _chPanel.y + 32, _chDir.c_str(), 11, C().muted, 0);
 
     float btnH = 26, py = _chPanel.y + _chPanel.h - 12 - btnH;
     _chUp = {_chPanel.x + 16, py, 12 + textW(T("Up"), 12) + 14, btnH};
@@ -831,26 +845,26 @@ void QwUi::chooserDraw(std::vector<QwCmd>& out) {
     _chCancel = {_chPanel.x + _chPanel.w - 16 - cancelW, py, cancelW, btnH};
 
     _chList = {_chPanel.x + 12, _chPanel.y + 54, _chPanel.w - 24, py - 10 - (_chPanel.y + 54)};
-    rect(_chList.x, _chList.y, _chList.w, _chList.h, 0xFF1E1E21);
+    rect(_chList.x, _chList.y, _chList.w, _chList.h, C().loupeBg);
 
     int rows = (int)(_chList.h / 26.f);
     int first = (int)(_chScroll / 26.f);
     for (int i = first; i < (int)_chName.size() && i < first + rows + 1; ++i) {
         float y = _chList.y + i * 26.f - _chScroll;
         if (y + 26 < _chList.y || y > _chList.y + _chList.h) continue;
-        if (i == _chSel) rect(_chList.x, y, _chList.w, 26, 0xFF3A3A40);
+        if (i == _chSel) rect(_chList.x, y, _chList.w, 26, C().chooserRow);
         std::string label = _chDirFlag[i] ? ("[ ] " + _chName[i]) : _chName[i];
         text(_chList.x + 10, y + 6, label.c_str(), 12,
-             _chDirFlag[i] ? 0xFFB9D8FF : 0xFFE6E6EA, 0);
+             _chDirFlag[i] ? 0xFFB9D8FF : C().chooserText, 0);
     }
     if (_chName.empty())
         text(_chList.x + _chList.w * 0.5f, _chList.y + _chList.h * 0.5f - 8,
-             T("No images in this folder"), 12, 0xFF7A7A80, 1);
+             T("No images in this folder"), 12, C().panelSub, 1);
 
-    text(_chUp.x + _chUp.w * 0.5f, _chUp.y + 5, T("Up"), 12, 0xFFE6E6EA, 1);
-    frame(_chUp.x, _chUp.y, _chUp.w, _chUp.h, 0xFF4A4A52);
-    text(_chOpenBtn.x + _chOpenBtn.w * 0.5f, _chOpenBtn.y + 5, T("Open"), 12, 0xFFFFFFFF, 1);
-    rect(_chOpenBtn.x, _chOpenBtn.y, _chOpenBtn.w, _chOpenBtn.h, 0xFFFF7A00);
-    text(_chCancel.x + _chCancel.w * 0.5f, _chCancel.y + 5, T("Cancel"), 12, 0xFFE6E6EA, 1);
-    frame(_chCancel.x, _chCancel.y, _chCancel.w, _chCancel.h, 0xFF4A4A52);
+    text(_chUp.x + _chUp.w * 0.5f, _chUp.y + 5, T("Up"), 12, C().chooserText, 1);
+    frame(_chUp.x, _chUp.y, _chUp.w, _chUp.h, C().btnBorder);
+    text(_chOpenBtn.x + _chOpenBtn.w * 0.5f, _chOpenBtn.y + 5, T("Open"), 12, 0xFFFFFFFF, 1);  // on the accent fill
+    rect(_chOpenBtn.x, _chOpenBtn.y, _chOpenBtn.w, _chOpenBtn.h, C().accent);
+    text(_chCancel.x + _chCancel.w * 0.5f, _chCancel.y + 5, T("Cancel"), 12, C().chooserText, 1);
+    frame(_chCancel.x, _chCancel.y, _chCancel.w, _chCancel.h, C().btnBorder);
 }

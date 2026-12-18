@@ -4,8 +4,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 VER="1.0.0"
-APP_NAME="四点校正"
-APP="$ROOT/四点校正-原生版.app"
+APP_NAME="QuadWarp"
+APP="$ROOT/QuadWarp.app"
 OUT_DIR="$ROOT/dist"
 DMG="$OUT_DIR/QuadWarp-$VER-macOS.dmg"
 

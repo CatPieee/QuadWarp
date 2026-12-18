@@ -3,9 +3,9 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-APP="$ROOT/四点校正-原生版.app"
-NAME="四点校正"
-VER="1.0"
+APP="$ROOT/QuadWarp.app"
+NAME="QuadWarp"
+VER="1.0.0"
 
 echo "== 编译（arm64 + x86_64 通用二进制）=="
 mkdir -p "$ROOT/.obj"
@@ -33,7 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>$NAME</string>
-  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>QuadWarp 四点校正</string>
   <key>CFBundleExecutable</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>com.ruiling.quadwarp.native</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

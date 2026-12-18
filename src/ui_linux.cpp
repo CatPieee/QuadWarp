@@ -25,6 +25,7 @@
 #include "qw_theme.h"
 #include "qw_prefs.h"
 #include "qw_cli.h"
+#include "qw_io.h"
 
 namespace {
 
@@ -200,7 +201,7 @@ float textWidth(Gfx& g, const char* s, float size) {
         p += n;
         if (cp == '\n') continue;
         if (FT_Load_Char(g.face, cp, FT_LOAD_DEFAULT) == 0)
-            w += (float)(g.face->glyph->advance.x >> 6);
+            w += (float)g.face->glyph->advance.x / 64.f;   // 26.6 fixed point
     }
     return w;
 }
@@ -234,7 +235,7 @@ void drawText(Gfx& g, float x, float y, const char* s, float size, uint32_t colo
                 blend(drow + px, c);
             }
         }
-        penX += (float)(gl->advance.x >> 6);
+        penX += (float)gl->advance.x / 64.f;   // keep the fraction, or letters squeeze
     }
 }
 
@@ -387,13 +388,21 @@ int main(int argc, char** argv) {
     resizeFb(g, 1240, 840);
     XMapWindow(g.dpy, g.win);
 
-    // A path on the command line opens that image right away
+    // Paths on the command line open right away: one image, several images, or a folder
     bool haveArg = false;
-    for (int i = 1; i < argc; ++i) {
-        if (argv[i][0] == '-') continue;
+    {
+        std::vector<std::string> inputs;
+        for (int i = 1; i < argc; ++i)
+            if (argv[i][0] != '-') inputs.push_back(argv[i]);
+        std::vector<std::string> files;
         std::string err;
-        if (ui.loadFile(argv[i], err)) { haveArg = true; break; }
-        ui.note(err);
+        if (!inputs.empty() && qwCollectImages(inputs, files)) {
+            if (files.size() == 1) haveArg = ui.loadFile(files[0].c_str(), err);
+            else haveArg = ui.openList(files, err);
+            if (!haveArg) ui.note(err);
+        } else if (!inputs.empty()) {
+            ui.note(T("That selection has no images"));
+        }
     }
     if (!haveArg) ui.note(T("Ctrl+O to open an image (or pass a path on the command line), then click the four corners"));
 

@@ -45,6 +45,9 @@ struct QwColors {
     uint32_t sideRowSel;   // batch list row being edited
     uint32_t sideThumbBg;  // placeholder behind a thumbnail that is still loading
     uint32_t sideOk;       // "done" tick in the batch list
+    uint32_t sideBg;       // batch list background; follows the app, not the canvas
+    uint32_t sideText;     // batch list file name
+    uint32_t sideSub;      // batch list sub line
 };
 
 // Mode setters/getters. QW_THEME_AUTO resolves through the system hint below.

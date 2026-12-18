@@ -889,10 +889,10 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
         q.text = s; q.align = align; out.push_back(q);
     };
 
-    rect(_rList.x, _rList.y, _rList.w, _rList.h, C().panelBg);
+    rect(_rList.x, _rList.y, _rList.w, _rList.h, C().sideBg);
     QwCmd edge; edge.kind = QW_RECT;
     edge.x = _rList.x + _rList.w - 1; edge.y = _rList.y;
-    edge.w = 1; edge.h = _rList.h; edge.color = C().panelEdge;
+    edge.w = 1; edge.h = _rList.h; edge.color = C().hair;
     out.push_back(edge);
 
     const int total = (int)_list.size();
@@ -902,7 +902,7 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
     // header: how far along the batch is, and a thin bar that shows the same thing
     char head[128];
     snprintf(head, sizeof head, T("%d of %d done"), doneCount, total);
-    text(_rList.x + 14, _rList.y + 12, head, 12.f, C().panelText, 0);
+    text(_rList.x + 14, _rList.y + 12, head, 12.f, C().sideText, 0);
     const float frac = total ? (float)doneCount / (float)total : 0.f;
     const float barX = _rList.x + 14, barY = _rList.y + 32;
     const float barW = std::max(10.f, _rList.w - 28);
@@ -927,14 +927,17 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
 
         // thumbnail: the file itself, centre-cropped into a square
         const float tx = rowX + 10, ty = y + (rowH - thumb) * 0.5f;
-        const Thumb& th = (i < (int)_thumbs.size()) ? _thumbs[i] : Thumb();
+        // Take a pointer, not a copy: the image command keeps pointing at this bitmap
+        // until the frame is drawn, and a ternary with a temporary would dangle.
+        const bool haveThumb = i < (int)_thumbs.size();
+        const Thumb* th = haveThumb ? &_thumbs[i] : nullptr;
         rect(tx, ty, thumb, thumb, C().sideThumbBg);
-        if (th.state == 1 && th.img.ok()) {
-            QwCmd im; im.kind = QW_IMAGE; im.img = &th.img;
+        if (th && th->state == 1 && th->img.ok()) {
+            QwCmd im; im.kind = QW_IMAGE; im.img = &th->img;
             im.x = tx + 1; im.y = ty + 1; im.w = thumb - 2; im.h = thumb - 2;
             out.push_back(im);
-        } else if (th.state == 2) {
-            text(tx + thumb * 0.5f, ty + 12, "?", 14.f, C().panelSub, 1);
+        } else if (th && th->state == 2) {
+            text(tx + thumb * 0.5f, ty + 12, "?", 14.f, C().sideSub, 1);
         }
         frame(tx, ty, thumb, thumb, cur ? C().accent : C().hair);
 
@@ -946,11 +949,11 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
             const size_t cut = name.size() / 2;
             name = name.substr(0, cut - 1) + "..." + name.substr(cut + 1);
         }
-        text(textX, y + 10, name.c_str(), 12.f, cur ? C().ring : C().panelText, 0);
+        text(textX, y + 10, name.c_str(), 12.f, C().sideText, 0);
         char sub[64];
         if (listDone(i)) snprintf(sub, sizeof sub, "%s", T("done"));
         else snprintf(sub, sizeof sub, "%d / %d", i + 1, total);
-        text(textX, y + 30, sub, 10.5f, listDone(i) ? C().sideOk : C().panelSub, 0);
+        text(textX, y + 30, sub, 10.5f, listDone(i) ? C().sideOk : C().sideSub, 0);
         if (listDone(i)) {   // a tick at the right edge, in the same green
             const float cx = _rList.x + _rList.w - 20, cy = y + rowH * 0.5f;
             QwCmd d; d.kind = QW_DISC; d.x = cx; d.y = cy; d.r = 7; d.color = C().sideOk;

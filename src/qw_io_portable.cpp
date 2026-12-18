@@ -165,11 +165,12 @@ Img loadImageThumb(const char* path, int maxSide) {
     Img full = loadImageFile(path);
     if (!full.ok()) return Img();
     const int side = maxSide > 0 ? maxSide : 64;
-    const int longEdge = std::max(full.w, full.h);
+    // windows.h defines min/max as macros; the extra parentheses keep MSVC happy
+    const int longEdge = (std::max)(full.w, full.h);
     float scale = (float)side / (float)longEdge;
     if (scale >= 1.f) return full;
-    const int w = std::max(1, (int)lroundf(full.w * scale));
-    const int h = std::max(1, (int)lroundf(full.h * scale));
+    const int w = (std::max)(1, (int)lroundf(full.w * scale));
+    const int h = (std::max)(1, (int)lroundf(full.h * scale));
     Img small = resizeArea(full, w, h);       // area average: no aliasing on text
     if (small.c == 3) return small;
     Img rgb(small.w, small.h, 3);

@@ -177,3 +177,9 @@ file, the current one is highlighted, and saved ones get a tick.
 - Step through by hand with `Cmd+]` / `Cmd+[` (macOS) or `Ctrl+Right` / `Ctrl+Left`.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
   "All in folder" button.
+
+## Magnifier (macOS)
+
+The box in the bottom-right of the canvas enlarges the pixels under a selected corner or under
+the pointer. Grab it with the mouse and drag it anywhere so it does not hide the corner you are
+working on; double-click it to put it back. The position survives restarts.

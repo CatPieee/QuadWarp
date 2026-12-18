@@ -136,6 +136,12 @@ static NSTextField* mkNumberField(id target) {
 - (void)getQuad:(float[8])out;
 @end
 
+@interface QWCanvas ()
+- (CGRect)loupeBox;
+- (CGPoint)defaultLoupeOrg;
+- (BOOL)magnifierVisible;
+@end
+
 @implementation QWCanvas {
     Img _img;
     CGImageRef _cg;
@@ -149,6 +155,9 @@ static NSTextField* mkNumberField(id target) {
     NSPoint _pressPos;
     NSInteger _pressHit;
     BOOL _didFit;
+    NSPoint _loupeOrg;      // top-left of the magnifier, in view points
+    BOOL _loupePlaced;      // NO until it is dragged for the first time
+    NSPoint _loupeGrab;     // where inside the box the drag started
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -250,6 +259,23 @@ static NSTextField* mkNumberField(id target) {
         return;
     }
     if (!_cg) return;
+    // The magnifier itself is a handle: grab it and drag it out of the way
+    if ([self magnifierVisible] && CGRectContainsPoint([self loupeBox], pos)) {
+        if (e.clickCount >= 2) {            // double-click puts it back in the corner
+            _loupePlaced = NO;
+            _loupeOrg = [self defaultLoupeOrg];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDx];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDy];
+            if (self.onHint) self.onHint(TL("Loupe back in the corner"));
+            self.needsDisplay = YES;
+            return;
+        }
+        CGRect b = [self loupeBox];
+        _loupeGrab = NSMakePoint(pos.x - b.origin.x, pos.y - b.origin.y);
+        _drag = 3;
+        [[NSCursor closedHandCursor] set];
+        return;
+    }
     if (e.modifierFlags & NSEventModifierFlagOption) {
         _drag = 2;
         _pressPos = pos;
@@ -282,6 +308,10 @@ static NSTextField* mkNumberField(id target) {
         _ox += pos.x - _pressPos.x;
         _oy += pos.y - _pressPos.y;
         _pressPos = pos;
+    } else if (_drag == 3) {
+        _loupePlaced = YES;
+        _loupeOrg = NSMakePoint(pos.x - _loupeGrab.x, pos.y - _loupeGrab.y);
+        [self loupeBox];                    // clamps it inside the canvas
     } else if (_drag == 1) {
         NSPoint p = [self toImage:pos];
         p.x = MIN(MAX(p.x, 0), _img.w - 1);
@@ -292,6 +322,13 @@ static NSTextField* mkNumberField(id target) {
     self.needsDisplay = YES;
 }
 - (void)mouseUp:(NSEvent*)e {
+    if (_drag == 3 && _loupePlaced) {
+        CGPoint def = [self defaultLoupeOrg];
+        NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+        [d setDouble:(_loupeOrg.x - def.x) forKey:kLoupeDx];
+        [d setDouble:(_loupeOrg.y - def.y) forKey:kLoupeDy];
+        if (self.onHint) self.onHint(TL("Loupe moved; double-click it to put it back"));
+    }
     _drag = 0;
     [[NSCursor crosshairCursor] set];
     self.needsDisplay = YES;
@@ -330,7 +367,9 @@ static NSTextField* mkNumberField(id target) {
     _hover = [self toImage:pos];
     _hoverValid = YES;
     if (_cg) {
-        [[self hitTestPoint:pos] >= 0 ? [NSCursor openHandCursor] : [NSCursor crosshairCursor] set];
+        BOOL onLoupe = [self magnifierVisible] && CGRectContainsPoint([self loupeBox], pos);
+        if (onLoupe) [[NSCursor openHandCursor] set];
+        else [[self hitTestPoint:pos] >= 0 ? [NSCursor openHandCursor] : [NSCursor crosshairCursor] set];
         self.needsDisplay = YES;
     }
 }
@@ -490,10 +529,55 @@ static NSTextField* mkNumberField(id target) {
     [self drawMagnifier:ctx];
 }
 
+- (void)showLoupeAt:(NSPoint)imagePoint {   // for screenshots: keep the magnifier on screen
+    _hover = imagePoint;
+    _hoverValid = YES;
+    self.needsDisplay = YES;
+}
+
 - (void)clearHoverMarker {          // drop the loupe and the selection highlight before a screenshot
     _hoverValid = NO;
     _sel = -1;
     self.needsDisplay = YES;
+}
+
+// The magnifier can be dragged anywhere on the canvas; its spot is remembered between runs
+// as an offset from the default bottom-right corner, so a resized window keeps it close.
+static NSString* const kLoupeDx = @"LoupeDX";
+static NSString* const kLoupeDy = @"LoupeDY";
+static const CGFloat kLoupeSize = 150;
+static const CGFloat kLoupeMargin = 14;
+
+- (CGPoint)defaultLoupeOrg {
+    return CGPointMake(self.bounds.size.width - kLoupeSize - kLoupeMargin,
+                       self.bounds.size.height - kLoupeSize - kLoupeMargin);
+}
+
+- (CGRect)loupeBox {
+    CGPoint org = [self defaultLoupeOrg];
+    if (!_loupePlaced) {
+        NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+        if ([d objectForKey:kLoupeDx]) {
+            org.x += [d doubleForKey:kLoupeDx];
+            org.y += [d doubleForKey:kLoupeDy];
+            _loupePlaced = YES;
+        }
+    } else {
+        org = _loupeOrg;
+    }
+    // never let it leave the canvas
+    CGFloat maxX = MAX(0, self.bounds.size.width - kLoupeSize);
+    CGFloat maxY = MAX(0, self.bounds.size.height - kLoupeSize);
+    org.x = MIN(MAX(org.x, 0), maxX);
+    org.y = MIN(MAX(org.y, 0), maxY);
+    _loupeOrg = org;
+    return CGRectMake(org.x, org.y, kLoupeSize, kLoupeSize);
+}
+
+- (BOOL)magnifierVisible {
+    if (!_cg) return NO;
+    if (_sel >= 0 && _sel < (NSInteger)_pts.count) return YES;
+    return _hoverValid;
 }
 
 - (void)drawMagnifier:(CGContextRef)ctx {
@@ -503,9 +587,8 @@ static NSTextField* mkNumberField(id target) {
     else return;
     if (!_cg) return;
 
-    CGFloat mag = 150, margin = 14, half = 9;
-    CGRect box = CGRectMake(self.bounds.size.width - mag - margin,
-                            self.bounds.size.height - mag - margin, mag, mag);
+    const CGFloat half = 9;
+    CGRect box = [self loupeBox];
     CGRect src = CGRectMake(target.x - half, target.y - half, half * 2, half * 2);
 
     CGContextSaveGState(ctx);
@@ -532,6 +615,15 @@ static NSTextField* mkNumberField(id target) {
     CGContextSetStrokeColorWithColor(ctx, COL(qwColors().crosshair).CGColor);
     CGContextSetLineWidth(ctx, 1.2);
     CGContextStrokeRect(ctx, box);
+
+    // a hint that the box is a handle: border plus three grip dots in the top-left corner
+    CGContextSetStrokeColorWithColor(ctx, COL(qwColors().panelEdge).CGColor);
+    CGContextSetLineWidth(ctx, 1);
+    CGContextStrokeRect(ctx, CGRectInset(box, -0.5, -0.5));
+    CGContextSetFillColorWithColor(ctx, COL(qwColors().ring).CGColor);
+    for (int i = 0; i < 3; i++)
+        CGContextFillEllipseInRect(ctx, CGRectMake(box.origin.x + 6 + i * 5,
+                                                   box.origin.y + 6, 2.4, 2.4));
 }
 
 // -- dropped files
@@ -874,6 +966,51 @@ static const int kRatioCount = 11;
     [self doDetect:nil];
     report(_canvas.pointCount == 4, @"Smart detect produced four points again");
 
+    // the magnifier is a draggable handle
+    [_canvas clearPoints];
+    clickAt(519, 299);              // one point, so the magnifier is on screen
+    [self doDetect:nil];
+    NSSize cb = _canvas.bounds.size;
+    NSRect loupeStart = [_canvas loupeBox];
+    report(loupeStart.origin.x > cb.width - 200 && loupeStart.origin.y > cb.height - 200,
+           @"Magnifier starts in the bottom-right corner");
+    NSPoint from = NSMakePoint(loupeStart.origin.x + 40, loupeStart.origin.y + 40);
+    NSPoint to = NSMakePoint(120, 120);
+    NSInteger before = _canvas.pointCount;
+    void (^drag)(NSPoint, NSPoint) = ^(NSPoint a, NSPoint b) {
+        NSEvent* d = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:[_canvas convertPoint:a toView:nil]
+                                  modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                        context:nil eventNumber:0 clickCount:1 pressure:1];
+        [_canvas mouseDown:d];
+        NSEvent* m = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:[_canvas convertPoint:b toView:nil]
+                                   modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                         context:nil eventNumber:0 clickCount:1 pressure:1];
+        [_canvas mouseDragged:m];
+        NSEvent* u = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:[_canvas convertPoint:b toView:nil]
+                                   modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                         context:nil eventNumber:0 clickCount:1 pressure:0];
+        [_canvas mouseUp:u];
+    };
+    drag(from, to);
+    NSRect loupeMoved = [_canvas loupeBox];
+    report(loupeMoved.origin.x < cb.width - 300, @"Dragging the magnifier moves it");
+    report(_canvas.pointCount == before, @"Dragging the magnifier places no corner");
+    report([NSUserDefaults.standardUserDefaults objectForKey:@"LoupeDX"] != nil,
+           @"Magnifier position is remembered");
+
+    // double-click puts it back
+    NSPoint inside = NSMakePoint(loupeMoved.origin.x + 30, loupeMoved.origin.y + 30);
+    NSEvent* dc = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                     location:[_canvas convertPoint:inside toView:nil]
+                                modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                      context:nil eventNumber:0 clickCount:2 pressure:1];
+    [_canvas mouseDown:dc];
+    NSRect loupeBack = [_canvas loupeBox];
+    report(fabs(loupeBack.origin.x - loupeStart.origin.x) < 1 && fabs(loupeBack.origin.y - loupeStart.origin.y) < 1,
+           @"Double-click puts the magnifier back");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"LoupeDX"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"LoupeDY"];
+
     // batch: a folder becomes a list, saving one moves straight on to the next
     NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qw_self_batch"];
     NSFileManager* fm = NSFileManager.defaultManager;
@@ -938,8 +1075,14 @@ static const int kRatioCount = 11;
     if (!shot.length) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if ([self->_canvas respondsToSelector:@selector(clearHoverMarker)])
+        NSString* hover = NSProcessInfo.processInfo.environment[@"QW_SHOT_HOVER"];
+        if (hover.length) {                      // "x,y" in image pixels: show the magnifier there
+            NSArray* xy = [hover componentsSeparatedByString:@","];
+            if (xy.count == 2)
+                [self->_canvas showLoupeAt:NSMakePoint([(NSString*)xy[0] doubleValue], [(NSString*)xy[1] doubleValue])];
+        } else if ([self->_canvas respondsToSelector:@selector(clearHoverMarker)]) {
             [self->_canvas clearHoverMarker];
+        }
         NSView* v = self->_win.contentView;
         NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];

@@ -88,6 +88,16 @@ Dark mode, batch list:
 
 <img src="examples/screenshot-batch-dark.png" width="760" alt="Batch list in dark mode">
 
+## Magnifier
+
+While a corner is selected, or the pointer rests on the photo, a magnifier in the bottom-right
+of the canvas shows the pixels under it at about 8×, which is how you land a corner on the exact
+line without guessing.
+
+It is also a handle: drag it anywhere on the canvas so it stops covering the corner you are
+working on, and double-click it to send it back to the corner. The position is remembered
+between launches. (macOS only so far — the Windows and Linux windows have no magnifier yet.)
+
 ## Formats
 
 Open anything the system can decode, save in the same format, with the same channels — no

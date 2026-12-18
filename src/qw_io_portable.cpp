@@ -1,0 +1,128 @@
+// 可移植图像读写（非 Apple 平台用）：stb_image + stb_image_write，无系统依赖
+// Apple 平台走 qw_io.mm（ImageIO），两者实现同一组接口
+#include "qw_io.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_TGA
+#define STBI_ONLY_PNM
+#include "../third_party/stb/stb_image.h"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../third_party/stb/stb_image_write.h"
+
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::vector<unsigned char> readAll(const char* path, bool& ok) {
+    ok = false;
+    FILE* f = fopen(path, "rb");
+    if (!f) return {};
+    std::vector<unsigned char> buf;
+    unsigned char tmp[65536];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof(tmp), f)) > 0)
+        buf.insert(buf.end(), tmp, tmp + n);
+    fclose(f);
+    ok = !buf.empty();
+    return buf;
+}
+
+// 从 JPEG 的 APP1/EXIF 段里读 0x0112 Orientation，读不到返回 1
+int exifOrientation(const unsigned char* d, size_t n) {
+    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 1;
+    size_t i = 2;
+    while (i + 4 <= n) {
+        if (d[i] != 0xFF) { i++; continue; }
+        unsigned char marker = d[i + 1];
+        if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+        if (marker == 0xDA) break;                       // 到了图像数据
+        size_t len = (size_t)d[i + 2] * 256 + d[i + 3];
+        const unsigned char* seg = d + i + 4;
+        size_t segLen = len >= 2 ? len - 2 : 0;
+        if (marker == 0xE1 && segLen > 6 && memcmp(seg, "Exif\0\0", 6) == 0) {
+            const unsigned char* t = seg + 6;
+            size_t tn = segLen - 6;
+            if (tn < 8) return 1;
+            bool le;
+            if (t[0] == 'I' && t[1] == 'I') le = true;
+            else if (t[0] == 'M' && t[1] == 'M') le = false;
+            else return 1;
+            auto rd16 = [&](size_t o) -> unsigned {
+                if (o + 2 > tn) return 0;
+                return le ? (t[o] | (t[o + 1] << 8)) : ((t[o] << 8) | t[o + 1]);
+            };
+            auto rd32 = [&](size_t o) -> unsigned {
+                if (o + 4 > tn) return 0;
+                return le ? (t[o] | (t[o + 1] << 8) | (t[o + 2] << 16) | ((unsigned)t[o + 3] << 24))
+                          : (((unsigned)t[o] << 24) | (t[o + 1] << 16) | (t[o + 2] << 8) | t[o + 3]);
+            };
+            unsigned ifd = rd32(4);
+            unsigned count = rd16(ifd);
+            for (unsigned k = 0; k < count; k++) {
+                size_t e = ifd + 2 + (size_t)k * 12;
+                if (e + 12 > tn) break;
+                if (rd16(e) == 0x0112) {
+                    unsigned v = rd16(e + 8);
+                    if (v >= 1 && v <= 8) return (int)v;
+                    return 1;
+                }
+            }
+            return 1;
+        }
+        i += 2 + len;
+    }
+    return 1;
+}
+
+// 按 EXIF 方向把图转正
+Img applyOrientation(const Img& src, int o) {
+    if (o <= 1 || o > 8 || !src.ok()) return src;
+    bool swap = (o >= 5);                                  // 5~8 宽高互换
+    Img dst(swap ? src.h : src.w, swap ? src.w : src.h, src.c);
+    for (int y = 0; y < src.h; y++) {
+        for (int x = 0; x < src.w; x++) {
+            int dx, dy;
+            switch (o) {
+                case 2: dx = src.w - 1 - x; dy = y; break;
+                case 3: dx = src.w - 1 - x; dy = src.h - 1 - y; break;
+                case 4: dx = x; dy = src.h - 1 - y; break;
+                case 5: dx = y; dy = x; break;
+                case 6: dx = src.h - 1 - y; dy = x; break;
+                case 7: dx = src.h - 1 - y; dy = src.w - 1 - x; break;
+                default: dx = y; dy = src.w - 1 - x; break;    // 8
+            }
+            memcpy(dst.at(dx, dy), src.at(x, y), src.c);
+        }
+    }
+    return dst;
+}
+
+}  // namespace
+
+Img loadImageFile(const char* path) {
+    bool ok = false;
+    std::vector<unsigned char> buf = readAll(path, ok);
+    if (!ok) return Img();
+    int w = 0, h = 0, comp = 0;
+    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &comp, 3);
+    if (!data) return Img();
+    Img im(w, h, 3);
+    memcpy(im.px.data(), data, (size_t)w * h * 3);
+    stbi_image_free(data);
+    return applyOrientation(im, exifOrientation(buf.data(), buf.size()));
+}
+
+bool saveImageFile(const Img& img, const char* path, bool jpeg, int quality) {
+    if (!img.ok()) return false;
+    if (jpeg)
+        return stbi_write_jpg(path, img.w, img.h, img.c, img.px.data(), quality) != 0;
+    return stbi_write_png(path, img.w, img.h, img.c, img.px.data(), img.w * img.c) != 0;
+}

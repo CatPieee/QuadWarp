@@ -2,8 +2,12 @@
 #include "qw_core.h"
 #include "qw_io.h"
 #include <cstdio>
+#include <cstring>
 #include <cmath>
+#include <cstdlib>
 #include <chrono>
+#include <string>
+#include <filesystem>
 
 static void drawLine(Img& im, float x0, float y0, float x1, float y1,
                      unsigned char r, unsigned char g, unsigned char b, int thick) {
@@ -61,6 +65,13 @@ static Img makeTestImage() {
 }
 
 int main(int argc, char** argv) {
+    // 跨平台的临时目录
+    std::error_code ec;
+    std::filesystem::path tmp = std::filesystem::temp_directory_path(ec);
+    if (ec) tmp = ".";
+    std::string warpOut = (tmp / "qw_detect_warp.png").string();
+    std::string ovlOut = (tmp / "qw_overlay.png").string();
+
     // 1. 点排序
     {
         float in[8] = {680, 500, 180, 120, 160, 520, 640, 90};   // 打乱
@@ -153,7 +164,7 @@ int main(int argc, char** argv) {
                 printf("四角: (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) 用时 %.0f ms\n",
                        q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], ms);
                 Img out = warpByQuad(im, q, 800, 600);
-                saveImageFile(out, "/tmp/cpp_detect_warp.png", false);
+                saveImageFile(out, warpOut.c_str(), false);
                 Img ov = im;
                 for (int i = 0; i < 4; i++)
                     drawLine(ov, q[i * 2], q[i * 2 + 1],
@@ -169,7 +180,7 @@ int main(int argc, char** argv) {
                             p[0] = 0; p[1] = 220; p[2] = 255;
                         }
                 }
-                saveImageFile(ov, "/tmp/ovl.png", false);
+                saveImageFile(ov, ovlOut.c_str(), false);
             }
             check(ok && sc > 0.4f, "detectQuad 找到可信四边形");
         }

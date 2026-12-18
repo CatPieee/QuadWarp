@@ -37,6 +37,22 @@
 
 不打包 Python、不用 Qt、不用 OpenCV，只调 macOS 自带的 Cocoa / ImageIO / CoreGraphics。同一套功能如果走 PyQt + OpenCV 打包，体积是 144 MB。
 
+## 平台支持
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| 图形界面（点四个角） | ✅ | — | — |
+| 命令行 `qwctl` | ✅ | ✅ | ✅ |
+
+界面是直接调 AppKit 写的，只有 macOS 有。算法是纯 C++17、零系统依赖，`qwctl` 把它搬到命令行，三个平台的识别和变换行为一致：
+
+```bash
+qwctl auto scan.jpg --ratio a4p        # 自动识别后校正
+qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
+```
+
+各平台的编译与用法见 [`docs/跨平台与命令行.md`](docs/跨平台与命令行.md)。
+
 ## 用法
 
 1. 打开图片：`⌘O`、把文件拖进窗口，或 `⌘V` 粘贴剪贴板里的图
@@ -75,19 +91,23 @@ bash scripts/build.sh
 ## 目录结构
 
 ```
-CMakeLists.txt           构建脚本：通用二进制、图标、Info.plist、ad-hoc 签名、ctest
-include/qw_core.h        算法接口
-include/qw_io.h          图像读写接口
-src/qw_core.cpp          算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
-src/qw_io.mm             图像读写：ImageIO 解码（HEIC/TIFF/WebP，按 EXIF 转正）、PNG/JPEG 编码
-src/qw_ui.mm             AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
-tests/qw_test.mm         算法回归测试
-resources/AppIcon.icns   图标
-resources/Info.plist.in  App 的 Info.plist 模板
-scripts/build.sh         一键编译打包脚本（不装 CMake 也能用）
-docs/使用说明.md          给用户看的用法说明
-docs/实现说明.md          架构、算法细节、测试与调试开关
-examples/                一张输入样张、它的校正结果、一张界面截图
+CMakeLists.txt             构建脚本：macOS App、跨平台命令行、测试
+include/qw_core.h          算法接口
+include/qw_io.h            图像读写接口
+src/qw_core.cpp            算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
+src/qw_io.mm               macOS 图像读写：ImageIO（HEIC/TIFF/WebP，EXIF 转正）、PNG/JPEG
+src/qw_io_portable.cpp     Windows/Linux 图像读写：自带 stb 头文件，处理 JPEG 的 EXIF 方向
+src/qw_ui.mm               AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
+tools/qwctl.cpp            跨平台命令行入口
+tests/qw_test.cpp          算法回归测试（跨平台）
+third_party/stb/           stb_image + stb_image_write，公有领域
+resources/AppIcon.icns     图标
+resources/Info.plist.in    App 的 Info.plist 模板
+scripts/build.sh           macOS 一键编译打包（不装 CMake 也能用）
+docs/使用说明.md            给用户看的用法说明
+docs/实现说明.md            架构、算法细节、测试与调试开关
+docs/跨平台与命令行.md       Windows / Linux 编译与命令行用法
+examples/                  一张输入样张、它的校正结果、一张界面截图
 ```
 
 算法说明、实现细节、调试开关见 [`docs/实现说明.md`](docs/实现说明.md)。

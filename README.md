@@ -39,6 +39,22 @@ No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa,
 
 The UI and in-code comments are in Chinese; the app is called 四点校正 ("four-point correction") in the Dock.
 
+## Platforms
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| GUI app (click four corners) | ✅ | — | — |
+| `qwctl` command line | ✅ | ✅ | ✅ |
+
+The window is written straight against AppKit, so it is macOS-only. The algorithm is plain C++17 with no system dependencies, and `qwctl` runs it from the terminal on all three platforms — same detection, same warp, same 4× supersampling:
+
+```bash
+qwctl auto scan.jpg --ratio a4p        # detect + rectify
+qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
+```
+
+Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
+
 ## Usage
 
 1. Load an image: `⌘O`, drag a file onto the window, or `⌘V` to paste from the clipboard
@@ -75,19 +91,23 @@ bash scripts/build.sh
 ## Project layout
 
 ```
-CMakeLists.txt           build: universal binary, icon, Info.plist, ad-hoc signing, ctest
-include/qw_core.h        algorithm interface
-include/qw_io.h          image I/O interface
-src/qw_core.cpp          core algorithm, plain C++: point ordering, homography, warp, detection
-src/qw_io.mm             image I/O: ImageIO decode (HEIC/TIFF/WebP, EXIF orientation), PNG/JPEG encode
-src/qw_ui.mm             AppKit UI: canvas, toolbar, live preview, result window, shortcuts
-tests/qw_test.mm         algorithm regression test
-resources/AppIcon.icns   app icon
-resources/Info.plist.in  Info.plist template
-scripts/build.sh         one-shot build script (works without CMake)
-docs/使用说明.md          user manual (Chinese)
-docs/实现说明.md          architecture, algorithm details, tests, debug switches (Chinese)
-examples/                a sample input, its output, a UI screenshot
+CMakeLists.txt              build: macOS app bundle, portable CLI, tests, ctest
+include/qw_core.h           algorithm interface
+include/qw_io.h             image I/O interface
+src/qw_core.cpp             core algorithm, plain C++: point ordering, homography, warp, detection
+src/qw_io.mm                image I/O for macOS: ImageIO (HEIC/TIFF/WebP, EXIF), PNG/JPEG
+src/qw_io_portable.cpp      image I/O for Windows/Linux: bundled stb headers, EXIF orientation
+src/qw_ui.mm                AppKit UI: canvas, toolbar, live preview, result window, shortcuts
+tools/qwctl.cpp             cross-platform command line front end
+tests/qw_test.cpp           algorithm regression test (portable)
+third_party/stb/            stb_image + stb_image_write, public domain
+resources/AppIcon.icns      app icon
+resources/Info.plist.in     Info.plist template
+scripts/build.sh            one-shot macOS build script (works without CMake)
+docs/使用说明.md             user manual (Chinese)
+docs/实现说明.md             architecture, algorithm details, tests, debug switches (Chinese)
+docs/platforms.md           Windows / Linux build notes and CLI reference
+examples/                   a sample input, its output, a UI screenshot
 ```
 
 Architecture notes and debug switches: [`docs/实现说明.md`](docs/实现说明.md).

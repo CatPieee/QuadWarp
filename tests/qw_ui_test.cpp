@@ -9,6 +9,7 @@
 
 #include "qw_core.h"
 #include "qw_io.h"
+#include "qw_i18n.h"
 #include "qw_ui_model.h"
 
 namespace fs = std::filesystem;
@@ -30,6 +31,8 @@ int main(int argc, char** argv) {
         printf("找不到样张: %s\n", sample);
         return 2;
     }
+
+    qwSetLanguage(QW_LANG_ZH);   // CI 的 LANG 是英文，断言按中文来
 
     QwUi ui;
     ui.resize(1240, 840);

@@ -60,6 +60,7 @@ if(APPLE AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp MACOSX_BUNDLE
         src/qw_core.cpp
         src/qw_io.mm
+        src/qw_i18n.cpp
         src/qw_ui.mm
     )
     target_include_directories(QuadWarp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -67,6 +68,7 @@ if(APPLE AND QUADWARP_BUILD_GUI)
         $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
         -Wall
     )
+    target_compile_options(QuadWarp PRIVATE ${QW_MSVC_FLAGS})
     find_library(COCOA_LIBRARY Cocoa REQUIRED)
     target_link_libraries(QuadWarp PRIVATE
         ${COCOA_LIBRARY} ${IMAGEIO_LIBRARY}
@@ -108,6 +110,7 @@ if(WIN32 AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp WIN32
         src/qw_core.cpp
         src/qw_io_portable.cpp
+        src/qw_i18n.cpp
         src/qw_ui_model.cpp
         src/ui_win32.cpp
     )
@@ -132,6 +135,7 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
         add_executable(QuadWarp
             src/qw_core.cpp
             src/qw_io_portable.cpp
+            src/qw_i18n.cpp
             src/qw_ui_model.cpp
             src/ui_linux.cpp
         )
@@ -152,7 +156,8 @@ endif()
 if(QUADWARP_BUILD_TESTS)
     add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp ${QW_IO_SRC})
     # 界面模型的回归测试：不建窗口，只跑"点四下 -> 变正 -> 存盘"这条链
-    add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp ${QW_IO_SRC} src/qw_ui_model.cpp)
+    add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp ${QW_IO_SRC}
+                 src/qw_i18n.cpp src/qw_ui_model.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_ui_test PRIVATE ${QW_MSVC_FLAGS})
     target_include_directories(qw_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

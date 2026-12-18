@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "qw_ui_model.h"
+#include "qw_i18n.h"
 
 namespace {
 
@@ -295,6 +296,9 @@ void paint(HWND hwnd) {
 
 void requestRedraw() { if (gWnd) InvalidateRect(gWnd, nullptr, FALSE); }
 
+// T() 返回 UTF-8，Win32 的对话框要宽字符
+std::wstring trw(const char* zh) { return utf8ToWide(T(zh)); }
+
 // ---------------- 文件对话框 / 剪贴板 ----------------
 
 void openFileDialog() {
@@ -302,12 +306,16 @@ void openFileDialog() {
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = gWnd;
-    ofn.lpstrFilter = L"图片 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)\0"
-                      L"*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp\0所有文件 (*.*)\0*.*\0";
+    std::wstring filter = trw("图片 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)");
+    filter += L"\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp\0";
+    filter += trw("所有文件 (*.*)");
+    filter += L"\0*.*\0";
+    std::wstring title = trw("打开图片");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
-    ofn.lpstrTitle = L"打开图片";
+    ofn.lpstrTitle = title.c_str();
     if (!GetOpenFileNameW(&ofn)) return;
     std::string path = wideToUtf8(buf);
     std::string err;
@@ -370,13 +378,13 @@ bool clipboardImage(Img& out) {
 void pasteFromClipboard() {
     Img img;
     if (!clipboardImage(img)) {
-        gUi->note("剪贴板里没有图片（先用截图工具复制一张）");
+        gUi->note(T("剪贴板里没有图片（先用截图工具复制一张）"));
         return;
     }
     SYSTEMTIME st;
     GetLocalTime(&st);
     char name[64];
-    snprintf(name, sizeof name, "剪贴板_%02d%02d%02d", st.wHour, st.wMinute, st.wSecond);
+    snprintf(name, sizeof name, T("剪贴板_%02d%02d%02d"), st.wHour, st.wMinute, st.wSecond);
     gUi->setImage(std::move(img), name, "");
 }
 
@@ -515,7 +523,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     RECT rc = {0, 0, 1240, 840};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    gWnd = CreateWindowExW(0, L"QuadWarpWindow", L"四点校正",
+    // 语言：跟着系统界面语言走，--lang 可以强制指定
+    qwSetLanguage(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE ? QW_LANG_ZH
+                                                                           : QW_LANG_EN);
+    {
+        int argc = 0;
+        LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &argc);
+        for (int i = 1; av && i + 1 < argc; ++i)
+            if (!wcscmp(av[i], L"--lang"))
+                qwSetLanguage(!_wcsnicmp(av[i + 1], L"en", 2) ? QW_LANG_EN : QW_LANG_ZH);
+        if (av) LocalFree(av);
+    }
+    std::wstring title = trw("四点校正");
+    gWnd = CreateWindowExW(0, L"QuadWarpWindow", title.c_str(),
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, inst,
                            nullptr);
@@ -538,7 +558,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
     if (argv) LocalFree(argv);
     if (!opened)
-        ui.note("Ctrl+O 打开图片，也可以把图片直接拖进窗口，或 Ctrl+V 粘贴剪贴板图片");
+        ui.note(T("Ctrl+O 打开图片，也可以把图片直接拖进窗口，或 Ctrl+V 粘贴剪贴板图片"));
     requestRedraw();
 
     MSG msg;

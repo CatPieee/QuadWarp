@@ -36,7 +36,7 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 
 界面长这样：四个点落在纸的四角，右侧是实时预览，状态栏报识别把握。
 
-<img src="examples/screenshot.png" width="760" alt="主界面">
+<img src="examples/screenshot.png" width="760" alt="主界面（中文）">
 
 ## 这是什么
 
@@ -55,6 +55,16 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 | 第三方依赖 | **无** |
 
 不打包 Python、不用 Qt、不用 OpenCV。macOS 调 Cocoa / ImageIO / CoreGraphics，Windows 调 Win32 + GDI，Linux 调 X11 + FreeType。同一套功能如果走 PyQt + OpenCV 打包，体积是 144 MB。
+
+## 语言
+
+中英双语，随时用工具栏最右边的按钮（`EN` / `中文`）切换，不用重启。启动时按系统语言自动选择，也可以强制指定：`QuadWarp --lang zh` 或 `--lang en`。
+
+语言同时决定导出的文件名：中文界面是 `原图名_校正.png`，英文界面是 `原图名_rectified.png`。macOS 的 App 在程序坞里叫「四点校正」，可执行文件叫 `QuadWarp`。
+
+英文界面长这样：
+
+<img src="examples/screenshot-en.png" width="760" alt="主界面（英文）">
 
 ## 平台支持
 
@@ -88,7 +98,7 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 1. 打开图片：`⌘O`（Windows/Linux 是 `Ctrl+O`）、把文件拖进窗口，或 `Ctrl+V` 粘贴剪贴板里的图
 2. 在四个角上点四下，顺序随便（程序自己判断谁在左上）
-3. `回车` 变正，弹出结果窗口，保存为 `原图名_校正.png`
+3. `回车` 变正，弹出结果窗口，保存为 `原图名_校正.png`（英文界面下是 `_rectified.png`）
 
 `⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
 
@@ -159,7 +169,7 @@ scripts/build.sh           macOS 一键编译打包（不装 CMake 也能用）
 docs/使用说明.md            给用户看的用法说明
 docs/实现说明.md            架构、算法细节、测试与调试开关
 docs/跨平台与命令行.md       Windows / Linux 编译与命令行用法
-examples/                  一张输入样张、它的校正结果、一张界面截图
+examples/                  一张输入样张、它的校正结果、中英文界面截图
 ```
 
 算法说明、实现细节、调试开关见 [`docs/实现说明.md`](docs/实现说明.md)。

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "qw_ui_model.h"
+#include "qw_i18n.h"
 
 namespace {
 
@@ -336,12 +337,16 @@ int main(int argc, char** argv) {
     g.win = XCreateWindow(g.dpy, RootWindow(g.dpy, g.screen), 60, 60, 1240, 840, 0,
                           CopyFromParent, InputOutput, CopyFromParent,
                           CWBackPixel | CWEventMask, &swa);
-    setTitle(g.dpy, g.win, "四点校正");
+    qwSetLanguage(QW_LANG_AUTO);
+    for (int i = 1; i + 1 < argc; ++i)
+        if (strcmp(argv[i], "--lang") == 0)
+            qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);
+    setTitle(g.dpy, g.win, T("四点校正"));
     g.gc = XCreateGC(g.dpy, g.win, 0, nullptr);
     g.wmDelete = XInternAtom(g.dpy, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(g.dpy, g.win, &g.wmDelete, 1);
 
-    if (!initFont(g)) fprintf(stderr, "警告：没找到可用字体，界面文字会缺失\n");
+    if (!initFont(g)) fprintf(stderr, T("警告：没找到可用字体，界面文字会缺失\n"));
     resizeFb(g, 1240, 840);
     XMapWindow(g.dpy, g.win);
 
@@ -353,7 +358,7 @@ int main(int argc, char** argv) {
         if (ui.loadFile(argv[i], err)) { haveArg = true; break; }
         ui.note(err);
     }
-    if (!haveArg) ui.note("Ctrl+O 打开图片（或把图片路径作为启动参数），然后在四个角上依次点击");
+    if (!haveArg) ui.note(T("Ctrl+O 打开图片（或把图片路径作为启动参数），然后在四个角上依次点击"));
 
     bool firstFocus = true;
     bool running = true;
@@ -422,7 +427,7 @@ int main(int argc, char** argv) {
         int req = ui.takeRequest();
         if (req == QW_REQ_OPEN) ui.chooserOpen();
         else if (req == QW_REQ_PASTE)
-            ui.note("Linux 版暂不支持从剪贴板读图，请用 Ctrl+O 打开文件");
+            ui.note(T("Linux 版暂不支持从剪贴板读图，请用 Ctrl+O 打开文件"));
 
         if (ui.redrawPending()) {
             std::vector<QwCmd> cmds;

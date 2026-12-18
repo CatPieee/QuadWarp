@@ -1,6 +1,6 @@
-# QuadWarp · macOS
+# QuadWarp
 
-> Click four corners on a skewed photo, get a straight rectangle back. A native macOS app under 1 MB.
+> Click four corners on a skewed photo, get a straight rectangle back. A native desktop app for macOS, Windows and Linux, under 1 MB.
 
 **English** | [中文](README.中文.md)
 
@@ -34,9 +34,9 @@ Left: the source photo (2600×2000). Right: what you get after clicking its four
 </tr>
 </table>
 
-The interface: four handles snapped to the paper corners, live preview on the right, confidence score in the status bar.
+The interface (English), four handles snapped to the paper corners, live preview on the right, confidence score in the status bar. The same window runs in Chinese — see [Languages](#languages).
 
-<img src="examples/screenshot.png" width="760" alt="Main window">
+<img src="examples/screenshot-en.png" width="760" alt="Main window, English interface">
 
 ## What it does
 
@@ -56,7 +56,11 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 
 No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa, ImageIO, CoreGraphics. The same feature set bundled with PyQt + OpenCV weighs 144 MB.
 
-The UI and in-code comments are in Chinese; the app is called 四点校正 ("four-point correction") in the Dock.
+## Languages
+
+English and Chinese, switchable at any time with the button at the right end of the toolbar (`EN` / `中文`) — no restart. The app starts in the language of your system; force one with `QuadWarp --lang en` or `--lang zh`.
+
+The choice also changes the exported file name: English UI saves `<original-name>_rectified.png`, Chinese UI saves `<原图名>_校正.png`. The macOS bundle is named 四点校正 ("four-point correction") in the Dock; the executable is `QuadWarp`.
 
 ## Platforms
 
@@ -90,7 +94,7 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 1. Load an image: `⌘O` (`Ctrl+O`), drag a file onto the window, or `Ctrl+V` to paste from the clipboard
 2. Click the four corners — order does not matter, the app figures out which one is top-left
-3. Hit `Return` to warp; the result window saves it as `<original-name>_校正.png`
+3. Hit `Return` to warp; the result window saves it as `<original-name>_rectified.png` (in Chinese UI: `<原图名>_校正.png`)
 
 `Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, right-drag pans, wheel zooms.
 
@@ -164,13 +168,15 @@ tests/qw_ui_test.cpp        shared-UI regression test: load, click four points, 
 third_party/stb/            stb_image + stb_image_write, public domain
 resources/AppIcon.icns      app icon
 resources/Info.plist.in     Info.plist template
+src/qw_i18n.cpp             English/Chinese string table and language detection
+include/qw_i18n.h           its interface
 scripts/build.sh            one-shot macOS build script (works without CMake)
 scripts/make_dmg.sh         build + package dist/QuadWarp-<ver>-macOS.dmg
 .github/workflows/          CI: build/test on three platforms; tag v* publishes releases
 docs/使用说明.md             user manual (Chinese)
 docs/实现说明.md             architecture, algorithm details, tests, debug switches (Chinese)
 docs/platforms.md           Windows / Linux build notes and CLI reference
-examples/                   a sample input, its output, a UI screenshot
+examples/                   a sample input, its output, UI screenshots (English + Chinese)
 ```
 
 Architecture notes and debug switches: [`docs/实现说明.md`](docs/实现说明.md).

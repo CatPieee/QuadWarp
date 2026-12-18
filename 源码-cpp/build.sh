@@ -1,0 +1,65 @@
+#!/bin/bash
+# 四点校正 原生版 —— 一键编译成 .app
+set -e
+cd "$(dirname "$0")"
+SRC=$(pwd)
+ROOT=$(cd "$SRC/.." && pwd)
+APP="$ROOT/四点校正-原生版.app"
+NAME="四点校正"
+VER="1.0"
+
+echo "== 编译（arm64 + x86_64 通用二进制）=="
+mkdir -p "$SRC/.obj"
+clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
+    -arch arm64 -arch x86_64 \
+    -o "$SRC/.obj/$NAME" \
+    "$SRC/qw_core.cpp" "$SRC/qw_io.mm" "$SRC/qw_ui.mm" \
+    -framework Cocoa -framework ImageIO -framework CoreGraphics \
+    -framework UniformTypeIdentifiers
+
+echo "== 组装 App =="
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$SRC/.obj/$NAME" "$APP/Contents/MacOS/$NAME"
+
+# 图标
+if [ -f "$SRC/app.icns" ]; then
+    cp "$SRC/app.icns" "$APP/Contents/Resources/AppIcon.icns"
+fi
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleExecutable</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>com.ruiling.quadwarp.native</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$VER</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>图片</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.image</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+
+echo "== 签名 =="
+codesign --force --deep --sign - "$APP" 2>/dev/null || true
+xattr -cr "$APP" 2>/dev/null || true
+
+echo "完成：$APP"
+du -sh "$APP"
+du -h "$APP/Contents/MacOS/$NAME"

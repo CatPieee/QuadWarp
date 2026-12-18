@@ -1,0 +1,1421 @@
+// 四点校正（QuadWarp）原生版 —— AppKit 界面 + 命令行
+#import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include "qw_core.h"
+#include "qw_io.h"
+#include <string>
+#include <vector>
+#include <cmath>
+#include <ctime>
+
+static double gT0 = 0;
+static double nowSec(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static NSColor* RGB(int r, int g, int b) {
+    return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1];
+}
+
+static NSTextField* mkLabel(NSString* text, CGFloat size, NSColor* color) {
+    NSTextField* l = [NSTextField labelWithString:text];
+    l.font = [NSFont systemFontOfSize:size];
+    l.textColor = color;
+    l.editable = NO;
+    l.bezeled = NO;
+    l.drawsBackground = NO;
+    l.selectable = NO;
+    return l;
+}
+
+static NSButton* mkButton(NSString* title, id target, SEL action) {
+    NSButton* b = [NSButton buttonWithTitle:title target:target action:action];
+    b.bezelStyle = NSBezelStyleRounded;
+    b.controlSize = NSControlSizeSmall;
+    b.font = [NSFont systemFontOfSize:12];
+    [b sizeToFit];
+    NSRect f = b.frame;
+    f.size.height = 24;
+    f.size.width = MAX(f.size.width + 12, 46);
+    b.frame = f;
+    return b;
+}
+
+static NSButton* mkCheck(NSString* title, id target, SEL action, BOOL on) {
+    NSButton* b = [NSButton checkboxWithTitle:title target:target action:action];
+    b.controlSize = NSControlSizeSmall;
+    b.font = [NSFont systemFontOfSize:12];
+    b.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    [b sizeToFit];
+    return b;
+}
+
+static NSTextField* mkNumberField(id target) {
+    NSTextField* f = [[NSTextField alloc] init];
+    f.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+    f.alignment = NSTextAlignmentRight;
+    f.bezelStyle = NSTextFieldSquareBezel;
+    f.controlSize = NSControlSizeSmall;
+    f.delegate = target;
+    f.frame = NSMakeRect(0, 0, 74, 22);
+    return f;
+}
+
+@interface QWPreviewView : NSView
+- (void)takeImage:(CGImageRef)cg;      // 接管所有权
+- (void)clearImage;
+@end
+
+@implementation QWPreviewView {
+    CGImageRef _cg;
+}
+- (BOOL)isFlipped { return YES; }
+- (void)takeImage:(CGImageRef)cg {
+    if (_cg) CGImageRelease(_cg);
+    _cg = cg;
+    self.needsDisplay = YES;
+}
+- (void)clearImage {
+    if (_cg) CGImageRelease(_cg);
+    _cg = NULL;
+    self.needsDisplay = YES;
+}
+- (void)dealloc {
+    if (_cg) CGImageRelease(_cg);
+}
+- (void)drawRect:(NSRect)dirty {
+    CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
+    CGContextSetFillColorWithColor(ctx, RGB(20, 20, 22).CGColor);
+    CGContextFillRect(ctx, self.bounds);
+    if (!_cg) return;
+    size_t iw = CGImageGetWidth(_cg), ih = CGImageGetHeight(_cg);
+    if (!iw || !ih) return;
+    CGFloat aw = self.bounds.size.width, ah = self.bounds.size.height;
+    CGFloat s = MIN(aw / iw, ah / ih);
+    CGFloat w = iw * s, h = ih * s;
+    CGRect r = CGRectMake((aw - w) / 2, (ah - h) / 2, w, h);
+    CGContextSaveGState(ctx);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextTranslateCTM(ctx, 0, r.origin.y * 2 + h);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(r.origin.x, r.origin.y, w, h), _cg);
+    CGContextRestoreGState(ctx);
+}
+@end
+
+// ---------------------------------------------------------------- 画布
+
+@interface QWCanvas : NSView
+@property(nonatomic, copy) void (^onPtsChanged)(void);
+@property(nonatomic, copy) void (^onHint)(NSString*);
+@property(nonatomic, copy) NSSize (^sizeProvider)(void);
+@property(nonatomic, copy) void (^onOpenFile)(NSString*);
+@property(nonatomic, copy) void (^onReturn)(void);
+@property(nonatomic) BOOL suppressNextClick;
+- (void)setImage:(const Img&)img;
+- (void)clearImage;
+- (void)fit;
+- (void)setQuad:(const float[8])q;
+- (void)clearPoints;
+- (BOOL)hasImage;
+- (NSInteger)pointCount;
+- (const Img*)imagePtr;
+- (void)getQuad:(float[8])out;
+@end
+
+@implementation QWCanvas {
+    Img _img;
+    CGImageRef _cg;
+    NSMutableArray<NSValue*>* _pts;
+    NSInteger _sel;
+    CGFloat _scale, _ox, _oy;
+    NSPoint _hover;
+    BOOL _hoverValid;
+    int _drag;              // 0 无 / 1 拖点 / 2 平移
+    NSInteger _dragIdx;
+    NSPoint _pressPos;
+    NSInteger _pressHit;
+    BOOL _didFit;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _pts = [NSMutableArray array];
+        _sel = -1;
+        _scale = 1;
+        _drag = 0;
+        _pressHit = -1;
+        _cg = NULL;
+        self.wantsLayer = YES;
+        [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_cg) CGImageRelease(_cg);
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)hasImage { return _cg != NULL; }
+- (NSInteger)pointCount { return (NSInteger)_pts.count; }
+- (const Img*)imagePtr { return &_img; }
+
+- (void)setImage:(const Img&)img {
+    _img = img;
+    if (_cg) CGImageRelease(_cg);
+    _cg = ImgToCGImage(_img);
+    [_pts removeAllObjects];
+    _sel = -1;
+    [self fit];
+    self.needsDisplay = YES;
+}
+- (void)clearImage {
+    _img = Img();
+    if (_cg) CGImageRelease(_cg);
+    _cg = NULL;
+    [_pts removeAllObjects];
+    _sel = -1;
+    _hoverValid = NO;
+    _scale = 1;
+    _ox = _oy = 0;
+    self.needsDisplay = YES;
+}
+- (void)fit {
+    if (!_cg || self.bounds.size.width < 10) return;
+    CGFloat aw = self.bounds.size.width, ah = self.bounds.size.height;
+    CGFloat iw = CGImageGetWidth(_cg), ih = CGImageGetHeight(_cg);
+    if (iw <= 0 || ih <= 0) return;
+    _scale = MIN(aw / iw, ah / ih) * 0.94;
+    _ox = (aw - iw * _scale) / 2;
+    _oy = (ah - ih * _scale) / 2;
+    self.needsDisplay = YES;
+}
+- (void)setQuad:(const float[8])q {
+    [_pts removeAllObjects];
+    for (int i = 0; i < 4; i++)
+        [_pts addObject:[NSValue valueWithPoint:NSMakePoint(q[i * 2], q[i * 2 + 1])]];
+    _sel = _pts.count ? (NSInteger)_pts.count - 1 : -1;
+    if (self.onPtsChanged) self.onPtsChanged();
+    self.needsDisplay = YES;
+}
+- (void)clearPoints {
+    [_pts removeAllObjects];
+    _sel = -1;
+    if (self.onPtsChanged) self.onPtsChanged();
+    self.needsDisplay = YES;
+}
+- (void)getQuad:(float[8])out {
+    for (NSInteger i = 0; i < 4 && i < (NSInteger)_pts.count; i++) {
+        NSPoint p = _pts[i].pointValue;
+        out[i * 2] = p.x;
+        out[i * 2 + 1] = p.y;
+    }
+}
+
+// 图像坐标 <-> 视图坐标
+- (NSPoint)toScreen:(NSPoint)p { return NSMakePoint(p.x * _scale + _ox, p.y * _scale + _oy); }
+- (NSPoint)toImage:(NSPoint)p {
+    if (_scale <= 0) return NSMakePoint(0, 0);
+    return NSMakePoint((p.x - _ox) / _scale, (p.y - _oy) / _scale);
+}
+- (NSInteger)hitTestPoint:(NSPoint)sp {
+    for (NSInteger i = 0; i < (NSInteger)_pts.count; i++) {
+        NSPoint s = [self toScreen:_pts[i].pointValue];
+        if (hypot(s.x - sp.x, s.y - sp.y) <= 11) return i;
+    }
+    return -1;
+}
+
+// -- 事件
+- (void)mouseDown:(NSEvent*)e {
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    if (self.suppressNextClick) {          // 刚激活窗口的这一下点击只当激活
+        self.suppressNextClick = NO;
+        _drag = 0;
+        [self.window makeFirstResponder:self];
+        return;
+    }
+    if (!_cg) return;
+    if (e.modifierFlags & NSEventModifierFlagOption) {
+        _drag = 2;
+        _pressPos = pos;
+        [[NSCursor closedHandCursor] set];
+        return;
+    }
+    NSInteger idx = [self hitTestPoint:pos];
+    if (idx >= 0) {
+        _sel = idx;
+        _drag = 1;
+        _dragIdx = idx;
+    } else if (_pts.count < 4) {
+        NSPoint p = [self toImage:pos];
+        p.x = MIN(MAX(p.x, 0), _img.w - 1);
+        p.y = MIN(MAX(p.y, 0), _img.h - 1);
+        [_pts addObject:[NSValue valueWithPoint:p]];
+        _sel = (NSInteger)_pts.count - 1;
+        _drag = 1;
+        _dragIdx = _sel;
+        if (self.onPtsChanged) self.onPtsChanged();
+    } else {
+        if (self.onHint) self.onHint(@"四个点已就位：拖动可微调，Delete 删除选中点，R 全部重来");
+    }
+    self.needsDisplay = YES;
+}
+- (void)mouseDragged:(NSEvent*)e {
+    if (!_cg) return;
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    if (_drag == 2) {
+        _ox += pos.x - _pressPos.x;
+        _oy += pos.y - _pressPos.y;
+        _pressPos = pos;
+    } else if (_drag == 1) {
+        NSPoint p = [self toImage:pos];
+        p.x = MIN(MAX(p.x, 0), _img.w - 1);
+        p.y = MIN(MAX(p.y, 0), _img.h - 1);
+        _pts[_dragIdx] = [NSValue valueWithPoint:p];
+        if (self.onPtsChanged) self.onPtsChanged();
+    }
+    self.needsDisplay = YES;
+}
+- (void)mouseUp:(NSEvent*)e {
+    _drag = 0;
+    [[NSCursor crosshairCursor] set];
+    self.needsDisplay = YES;
+}
+- (void)rightMouseDown:(NSEvent*)e {
+    if (!_cg) return;
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    _pressPos = pos;
+    _pressHit = [self hitTestPoint:pos];
+    _drag = 2;
+    [[NSCursor closedHandCursor] set];
+}
+- (void)rightMouseDragged:(NSEvent*)e {
+    if (_drag != 2) return;
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    _ox += pos.x - _pressPos.x;
+    _oy += pos.y - _pressPos.y;
+    _pressPos = pos;
+    self.needsDisplay = YES;
+}
+- (void)rightMouseUp:(NSEvent*)e {
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    BOOL moved = hypot(pos.x - _pressPos.x, pos.y - _pressPos.y) >= 4;
+    if (!moved && _pressHit >= 0 && _pressHit < (NSInteger)_pts.count) {
+        [_pts removeObjectAtIndex:_pressHit];
+        _sel = -1;
+        if (self.onPtsChanged) self.onPtsChanged();
+    }
+    _drag = 0;
+    _pressHit = -1;
+    [[NSCursor crosshairCursor] set];
+    self.needsDisplay = YES;
+}
+- (void)mouseMoved:(NSEvent*)e {
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    _hover = [self toImage:pos];
+    _hoverValid = YES;
+    if (_cg) {
+        [[self hitTestPoint:pos] >= 0 ? [NSCursor openHandCursor] : [NSCursor crosshairCursor] set];
+        self.needsDisplay = YES;
+    }
+}
+- (void)mouseEntered:(NSEvent*)e { [[NSCursor crosshairCursor] set]; }
+- (void)scrollWheel:(NSEvent*)e {
+    if (!_cg) return;
+    CGFloat dy = e.scrollingDeltaY;
+    if (dy == 0) return;
+    NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
+    NSPoint before = [self toImage:pos];
+    CGFloat factor = e.hasPreciseScrollingDeltas ? exp(dy * 0.010) : exp(dy * 0.10);
+    CGFloat ns = MIN(MAX(_scale * factor, 0.02), 60.0);
+    _scale = ns;
+    _ox = pos.x - before.x * _scale;
+    _oy = pos.y - before.y * _scale;
+    _hover = [self toImage:pos];
+    self.needsDisplay = YES;
+}
+- (void)keyDown:(NSEvent*)e {
+    unsigned short code = e.keyCode;
+    if (code == 36 || code == 76) {           // Return / 小键盘 Enter
+        if (self.onReturn) self.onReturn();
+        return;
+    }
+    NSString* chars = e.charactersIgnoringModifiers.lowercaseString;
+    CGFloat step = (e.modifierFlags & NSEventModifierFlagShift) ? 10 : 1;
+    if (code == 123 || code == 124 || code == 125 || code == 126) {
+        if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
+            NSPoint p = _pts[_sel].pointValue;
+            if (code == 123) p.x -= step;
+            else if (code == 124) p.x += step;
+            else if (code == 126) p.y -= step;
+            else p.y += step;
+            p.x = MIN(MAX(p.x, 0), _img.w - 1);
+            p.y = MIN(MAX(p.y, 0), _img.h - 1);
+            _pts[_sel] = [NSValue valueWithPoint:p];
+            if (self.onPtsChanged) self.onPtsChanged();
+            self.needsDisplay = YES;
+        }
+        return;
+    }
+    if (code == 51 || code == 117) {          // Delete / 前向删除
+        if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
+            [_pts removeObjectAtIndex:_sel];
+            _sel = -1;
+            if (self.onPtsChanged) self.onPtsChanged();
+            self.needsDisplay = YES;
+        }
+        return;
+    }
+    if ([chars isEqualToString:@"r"]) { [self clearPoints]; return; }
+    if ([chars isEqualToString:@"f"]) { [self fit]; return; }
+    if ([chars isEqualToString:@" "]) return;
+    [super keyDown:e];
+}
+
+// -- 绘制
+- (void)drawRect:(NSRect)dirty {
+    CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
+    CGContextSetFillColorWithColor(ctx, RGB(28, 28, 30).CGColor);
+    CGContextFillRect(ctx, self.bounds);
+
+    if (!_cg) {
+        NSDictionary* attrs = @{
+            NSFontAttributeName : [NSFont systemFontOfSize:15],
+            NSForegroundColorAttributeName : RGB(140, 140, 145)
+        };
+        NSString* text = @"把图片拖到这里，或用 ⌘O 打开\n\n然后在需要摆正的四个角上依次点击";
+        NSSize sz = [text sizeWithAttributes:attrs];
+        [text drawAtPoint:NSMakePoint((self.bounds.size.width - sz.width) / 2,
+                                      (self.bounds.size.height - sz.height) / 2)
+           withAttributes:attrs];
+        return;
+    }
+
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, _ox, _oy);
+    CGContextScaleCTM(ctx, _scale, _scale);
+    CGContextSetInterpolationQuality(ctx, _scale < 1.0 ? kCGInterpolationHigh : kCGInterpolationNone);
+    CGContextTranslateCTM(ctx, 0, _img.h);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, _img.w, _img.h), _cg);
+    CGContextRestoreGState(ctx);
+
+    // 四边形
+    if (_pts.count > 0) {
+        NSMutableArray<NSValue*>* ordered = [NSMutableArray array];
+        if (_pts.count == 4) {
+            float in[8], out[8];
+            [self getQuad:in];
+            orderPoints(in, out);
+            for (int i = 0; i < 4; i++)
+                [ordered addObject:[NSValue valueWithPoint:NSMakePoint(out[i * 2], out[i * 2 + 1])]];
+        } else {
+            [ordered addObjectsFromArray:_pts];
+        }
+        CGContextSetStrokeColorWithColor(ctx, RGB(0, 190, 255).CGColor);
+        CGContextSetLineWidth(ctx, 1.6);
+        if (_pts.count == 4) {
+            CGContextSetLineDash(ctx, 0, NULL, 0);
+            for (int i = 0; i < 4; i++) {
+                NSPoint a = [self toScreen:ordered[i].pointValue];
+                NSPoint b = [self toScreen:ordered[(i + 1) % 4].pointValue];
+                CGContextMoveToPoint(ctx, a.x, a.y);
+                CGContextAddLineToPoint(ctx, b.x, b.y);
+            }
+        } else {
+            CGFloat dash[2] = {5, 4};
+            CGContextSetLineDash(ctx, 0, dash, 2);
+            for (NSInteger i = 0; i < (NSInteger)ordered.count - 1; i++) {
+                NSPoint a = [self toScreen:ordered[i].pointValue];
+                NSPoint b = [self toScreen:ordered[i + 1].pointValue];
+                CGContextMoveToPoint(ctx, a.x, a.y);
+                CGContextAddLineToPoint(ctx, b.x, b.y);
+            }
+        }
+        CGContextStrokePath(ctx);
+        CGContextSetLineDash(ctx, 0, NULL, 0);
+
+        // 输出尺寸提示
+        if (_pts.count == 4) {
+            NSSize os = self.sizeProvider ? self.sizeProvider() : NSMakeSize(0, 0);
+            NSPoint c = NSMakePoint(0, 0);
+            for (NSValue* v in ordered) {
+                NSPoint s = [self toScreen:v.pointValue];
+                c.x += s.x / 4;
+                c.y += s.y / 4;
+            }
+            NSString* t = [NSString stringWithFormat:@"%d × %d", (int)os.width, (int)os.height];
+            NSDictionary* attrs = @{
+                NSFontAttributeName : [NSFont systemFontOfSize:11],
+                NSForegroundColorAttributeName : RGB(0, 200, 120)
+            };
+            NSSize sz = [t sizeWithAttributes:attrs];
+            [t drawAtPoint:NSMakePoint(c.x - sz.width / 2, c.y - sz.height / 2) withAttributes:attrs];
+        }
+    }
+
+    // 点
+    for (NSInteger i = 0; i < (NSInteger)_pts.count; i++) {
+        NSPoint s = [self toScreen:_pts[i].pointValue];
+        CGFloat r = (i == _sel) ? 7 : 5.5;
+        CGContextSetFillColorWithColor(ctx, (i == _sel ? RGB(255, 140, 0) : RGB(0, 160, 255)).CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
+        CGContextSetStrokeColorWithColor(ctx, RGB(255, 255, 255).CGColor);
+        CGContextSetLineWidth(ctx, 1.6);
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
+        NSString* n = [NSString stringWithFormat:@"%ld", (long)i + 1];
+        NSDictionary* attrs = @{
+            NSFontAttributeName : [NSFont boldSystemFontOfSize:10],
+            NSForegroundColorAttributeName : RGB(255, 255, 255)
+        };
+        [n drawAtPoint:NSMakePoint(s.x + r + 3, s.y - r - 12) withAttributes:attrs];
+    }
+
+    [self drawMagnifier:ctx];
+}
+
+- (void)drawMagnifier:(CGContextRef)ctx {
+    NSPoint target;
+    if (_sel >= 0 && _sel < (NSInteger)_pts.count) target = _pts[_sel].pointValue;
+    else if (_hoverValid) target = _hover;
+    else return;
+    if (!_cg) return;
+
+    CGFloat mag = 150, margin = 14, half = 9;
+    CGRect box = CGRectMake(self.bounds.size.width - mag - margin,
+                            self.bounds.size.height - mag - margin, mag, mag);
+    CGRect src = CGRectMake(target.x - half, target.y - half, half * 2, half * 2);
+
+    CGContextSaveGState(ctx);
+    CGContextSetFillColorWithColor(ctx, RGB(20, 20, 22).CGColor);
+    CGContextFillRect(ctx, box);
+    CGImageRef sub = CGImageCreateWithImageInRect(_cg, src);
+    if (sub) {
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+        CGContextTranslateCTM(ctx, box.origin.x, box.origin.y + box.size.height);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, box.size.width, box.size.height), sub);
+        CGImageRelease(sub);
+    }
+    CGContextRestoreGState(ctx);
+
+    CGContextSetStrokeColorWithColor(ctx, [NSColor colorWithSRGBRed:0 green:0.745 blue:1 alpha:0.6].CGColor);
+    CGContextSetLineWidth(ctx, 1);
+    CGContextMoveToPoint(ctx, CGRectGetMidX(box), box.origin.y);
+    CGContextAddLineToPoint(ctx, CGRectGetMidX(box), CGRectGetMaxY(box));
+    CGContextMoveToPoint(ctx, box.origin.x, CGRectGetMidY(box));
+    CGContextAddLineToPoint(ctx, CGRectGetMaxX(box), CGRectGetMidY(box));
+    CGContextStrokePath(ctx);
+
+    CGContextSetStrokeColorWithColor(ctx, RGB(0, 190, 255).CGColor);
+    CGContextSetLineWidth(ctx, 1.2);
+    CGContextStrokeRect(ctx, box);
+}
+
+// -- 拖入文件
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:nil].count
+               ? NSDragOperationCopy
+               : NSDragOperationNone;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSArray* urls = [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:nil];
+    for (NSURL* u in urls) {
+        if (u.isFileURL) {
+            if (self.onOpenFile) self.onOpenFile(u.path);
+            return YES;
+        }
+    }
+    return NO;
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!_didFit && _cg && self.bounds.size.width > 10) {
+        _didFit = YES;
+        [self fit];
+    }
+}
+@end
+
+// ---------------------------------------------------------------- 结果窗口
+
+@interface QWResultSheet : NSObject <NSWindowDelegate>
+- (instancetype)initWithImg:(const Img&)rgb
+                       base:(NSString*)base
+                        dir:(NSString*)dir
+                     parent:(NSWindow*)parent
+                    onSaved:(void (^)(NSString* dir))onSaved;
+- (void)present;
+@end
+
+@implementation QWResultSheet {
+    NSWindow* _win;
+    QWPreviewView* _view;
+    NSTextField* _info;
+    NSSavePanel* _panel;
+    NSView* _bar;
+    NSWindow* _parent;
+    Img _rgb;
+    NSString* _base;
+    NSString* _dir;
+    void (^_onSaved)(NSString*);
+}
+- (instancetype)initWithImg:(const Img&)rgb
+                       base:(NSString*)base
+                        dir:(NSString*)dir
+                     parent:(NSWindow*)parent
+                    onSaved:(void (^)(NSString*))onSaved {
+    self = [super init];
+    if (!self) return nil;
+    _rgb = rgb;
+    _base = base.length ? base : @"校正结果";
+    _dir = dir;
+    _onSaved = [onSaved copy];
+
+    _parent = parent;
+    _win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 620)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+    _win.title = [NSString stringWithFormat:@"校正结果 — %@_校正", _base];
+    _win.delegate = self;
+    _win.releasedWhenClosed = NO;
+
+    NSView* root = [[NSView alloc] initWithFrame:_win.contentView.bounds];
+    root.wantsLayer = YES;
+    _win.contentView = root;
+
+    _view = [[QWPreviewView alloc] initWithFrame:NSMakeRect(0, 46, 760, 574)];
+    [root addSubview:_view];
+
+    _bar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 760, 46)];
+    [root addSubview:_bar];
+    _info = mkLabel([NSString stringWithFormat:@"%d × %d 像素", rgb.w, rgb.h], 12,
+                    [NSColor secondaryLabelColor]);
+    _info.frame = NSMakeRect(16, 14, 220, 20);
+    [_bar addSubview:_info];
+
+    NSButton* save = mkButton(@"保存…", self, @selector(save:));
+    save.keyEquivalent = @"\r";
+    save.frame = NSMakeRect(760 - 16 - 90 - 8 - 80, 10, 90, 26);
+    [_bar addSubview:save];
+    NSButton* close = mkButton(@"关闭", self, @selector(close:));
+    close.frame = NSMakeRect(760 - 16 - 80, 10, 80, 26);
+    [_bar addSubview:close];
+
+    CGImageRef cg = ImgToCGImage(_rgb);
+    if (cg) [_view takeImage:cg];
+
+    CGFloat w = MIN(MAX(rgb.w * 1.0, 520), 1100);
+    CGFloat h = MIN(MAX(rgb.h * 1.0, 420), 820);
+    [_win setContentSize:NSMakeSize(MAX(w, 620), MAX(h, 480))];
+    [self layoutSubviews];
+    return self;
+}
+- (void)layoutSubviews {
+    NSSize sz = _win.contentView.bounds.size;
+    _view.frame = NSMakeRect(0, 46, sz.width, sz.height - 46);
+    _bar.frame = NSMakeRect(0, 0, sz.width, 46);
+    _bar.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    NSButton* save = _bar.subviews[1];
+    NSButton* close = _bar.subviews[2];
+    save.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80, 10, 90, 26);
+    close.frame = NSMakeRect(sz.width - 16 - 80, 10, 80, 26);
+}
+- (void)windowDidResize:(NSNotification*)n { [self layoutSubviews]; }
+- (void)present {
+    [_parent beginSheet:_win completionHandler:nil];
+}
+- (void)close:(id)sender {
+    [_parent endSheet:_win];
+    [_win orderOut:nil];
+}
+- (void)save:(id)sender {
+    _panel = [NSSavePanel new];
+    _panel.allowedContentTypes = @[ UTTypePNG, UTTypeJPEG ];
+    _panel.nameFieldStringValue = [NSString stringWithFormat:@"%@_校正.png", _base];
+    if (_dir.length) _panel.directoryURL = [NSURL fileURLWithPath:_dir];
+    __weak QWResultSheet* weakSelf = self;
+    [_panel beginSheetModalForWindow:_win completionHandler:^(NSModalResponse resp) {
+        QWResultSheet* self2 = weakSelf;
+        if (!self2 || resp != NSModalResponseOK) return;
+        [self2 writeTo:self2->_panel.URL];
+    }];
+}
+- (void)writeTo:(NSURL*)url {
+    NSString* ext = url.pathExtension.lowercaseString;
+    bool jpeg = [ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"];
+    if (ext.length == 0) {
+        url = [url URLByAppendingPathExtension:@"png"];
+    }
+    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, jpeg, 95);
+    if (!ok) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"保存失败";
+        a.informativeText = [NSString stringWithFormat:@"写不进这个位置：\n%@", url.path];
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    _dir = url.URLByDeletingLastPathComponent.path;
+    if (_onSaved) _onSaved(_dir);
+    NSAlert* a = [NSAlert new];
+    a.messageText = @"已保存";
+    a.informativeText = [NSString stringWithFormat:@"已保存到：\n%@", url.path];
+    [a beginSheetModalForWindow:_win completionHandler:nil];
+}
+@end
+
+// ---------------------------------------------------------------- 主窗口
+
+@interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
+@end
+
+@implementation QWController {
+    NSWindow* _win;
+    QWCanvas* _canvas;
+    NSView* _toolbar;
+    NSView* _panel;
+    QWPreviewView* _preview;
+    NSTextField* _prevInfo;
+    NSTextField* _prevCap;
+    NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit;
+    NSPopUpButton* _popup;
+    NSTextField *_fldW, *_fldH, *_status, *_ratioLabel, *_wLabel, *_hLabel;
+    NSButton *_chkAuto, *_chkPrev;
+    NSString* _outBase;
+    NSString* _lastDir;
+    int _mode;              // 0 auto / 1 free / 2 ratio
+    CGFloat _ratio;
+    Img _prevImg;
+    CGFloat _prevScale;
+    NSTimer* _debounce;
+    BOOL _updating;
+    QWResultSheet* _result;
+    NSMutableArray* _toolbarItems;
+    NSString* _pendingPath;
+}
+
+static NSString* const kRatios[] = {@"自动（按点位估算）", @"自由（自己填宽高）", @"1 : 1",
+                                    @"4 : 3", @"3 : 4", @"16 : 9", @"9 : 16",
+                                    @"A4 竖 210×297", @"A4 横 297×210", @"A3 竖 297×420",
+                                    @"名片 90×54"};
+static const CGFloat kRatioValues[] = {-1, -2, 1.0, 4.0 / 3, 3.0 / 4, 16.0 / 9, 9.0 / 16,
+                                       210.0 / 297, 297.0 / 210, 297.0 / 420, 90.0 / 54};
+static const int kRatioCount = 11;
+
+- (void)applicationDidFinishLaunching:(NSNotification*)note {
+    [self buildMenu];
+    [self buildWindow];
+    if (getenv("QW_TIMING")) fprintf(stderr, "启动到窗口显示 %.0f ms\n", (nowSec() - gT0) * 1000);
+    [NSApp activateIgnoringOtherApps:YES];
+    // 命令行/拖到图标上打开
+    NSArray<NSString*>* args = NSProcessInfo.processInfo.arguments;
+    for (NSUInteger i = 1; i < args.count; i++) {
+        NSString* a = args[i];
+        if ([a hasPrefix:@"-"]) continue;
+        if ([NSFileManager.defaultManager fileExistsAtPath:a]) {
+            [self loadPath:a];
+            break;
+        }
+    }
+    if (NSProcessInfo.processInfo.environment[@"QW_SELFTEST"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [self runSelfTest]; });
+        return;
+    }
+    [self maybeTakeShot];
+    if (!_canvas && _pendingPath.length) {
+        NSString* p = _pendingPath;
+        _pendingPath = nil;
+        [self loadPath:p];
+    } else if (_pendingPath.length) {
+        NSString* p = _pendingPath;
+        _pendingPath = nil;
+        [self loadPath:p];
+    }
+}
+
+// 自检：模拟真实鼠标点击/回车，验证落点抑制、预览、变正、新建
+- (void)runSelfTest {
+    __block int fails = 0;
+    NSString* shotPath = NSProcessInfo.processInfo.environment[@"QW_SELFTEST_SHOT"];
+    void (^report)(BOOL, NSString*) = ^(BOOL ok, NSString* what) {
+        fprintf(stderr, "%s  %s\n", ok ? "PASS" : "FAIL", what.UTF8String);
+        if (!ok) fails++;
+    };
+
+    report(_canvas.pointCount == 4, @"载入后自动识别出四个点");
+
+    // 图像坐标 -> 窗口坐标
+    NSSize bsz = _canvas.bounds.size;
+    CGFloat sc = MIN(bsz.width / 2600.0, bsz.height / 2000.0) * 0.94;
+    CGFloat ox = (bsz.width - 2600 * sc) / 2, oy = (bsz.height - 2000 * sc) / 2;
+    void (^clickAt)(CGFloat, CGFloat) = ^(CGFloat ix, CGFloat iy) {
+        NSPoint inView = NSMakePoint(ix * sc + ox, iy * sc + oy);
+        NSPoint inWin = [_canvas convertPoint:inView toView:nil];
+        NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:inWin
+                                      modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                            context:nil eventNumber:0 clickCount:1 pressure:1];
+        [_canvas mouseDown:down];
+        NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:inWin
+                                    modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                          context:nil eventNumber:0 clickCount:1 pressure:0];
+        [_canvas mouseUp:up];
+    };
+
+    // 窗口刚激活时的第一下点击不应落点
+    [_canvas clearPoints];
+    _canvas.suppressNextClick = YES;
+    clickAt(519, 299);
+    report(_canvas.pointCount == 0, @"窗口刚激活时的第一下点击被吞掉");
+
+    clickAt(519, 299);
+    clickAt(2051, 179);
+    clickAt(2181, 1651);
+    clickAt(398, 1781);
+    report(_canvas.pointCount == 4, @"模拟点击四次后正好四个点");
+    report(!_panel.hidden, @"四个点就位后预览面板出现");
+    NSSize os = [self outSize];
+    report(os.width > 1000 && os.height > 1000, @"自动尺寸估算有合理值");
+
+    // 回车变正（走键盘路径）
+    NSEvent* ret = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                               modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                     context:nil characters:@"\r"
+                    charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+    [_canvas keyDown:ret];
+    report(_win.attachedSheet != nil, @"回车弹出结果窗口");
+    NSWindow* sheet = _win.attachedSheet;
+    if (sheet && shotPath.length) {
+        NSView* sv = sheet.contentView;
+        NSBitmapImageRep* rep = [sv bitmapImageRepForCachingDisplayInRect:sv.bounds];
+        [sv cacheDisplayInRect:sv.bounds toBitmapImageRep:rep];
+        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:shotPath atomically:YES];
+    }
+    if (sheet) [_win endSheet:sheet];
+
+    // 智能识别按钮
+    [_canvas clearPoints];
+    [self doDetect:nil];
+    report(_canvas.pointCount == 4, @"「智能识别」按钮重新给出四个点");
+
+    // 新建
+    [self doNew:nil];
+    report(![_canvas hasImage] && _canvas.pointCount == 0, @"新建后图片和点都清空");
+
+    fprintf(stderr, "%s\n", fails ? "自检有失败" : "自检全部通过");
+    [NSApp terminate:nil];
+}
+
+// 调试用：QW_SHOT=路径 把窗口内容渲染成 PNG 后退出（无需录屏权限）
+- (void)maybeTakeShot {
+    NSString* shot = NSProcessInfo.processInfo.environment[@"QW_SHOT"];
+    if (!shot.length) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        NSView* v = self->_win.contentView;
+        NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+        [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+        NSData* d = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        [d writeToFile:shot atomically:YES];
+        NSString* result = NSProcessInfo.processInfo.environment[@"QW_SHOT_RESULT"];
+        if (result.length) {
+            [self doWarp:nil];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                NSWindow* sheet = self->_win.attachedSheet;
+                NSView* sv = sheet ? sheet.contentView : self->_win.contentView;
+                NSBitmapImageRep* r2 = [sv bitmapImageRepForCachingDisplayInRect:sv.bounds];
+                [sv cacheDisplayInRect:sv.bounds toBitmapImageRep:r2];
+                NSData* d2 = [r2 representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                [d2 writeToFile:result atomically:YES];
+                [NSApp terminate:nil];
+            });
+        } else {
+            [NSApp terminate:nil];
+        }
+    });
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender { return YES; }
+
+- (BOOL)application:(NSApplication*)sender openFile:(NSString*)filename {
+    [self loadPath:filename];
+    return YES;
+}
+
+- (void)buildMenu {
+    NSMenu* mainMenu = [NSMenu new];
+    NSMenuItem* appItem = [NSMenuItem new];
+    [mainMenu addItem:appItem];
+    NSMenu* appMenu = [NSMenu new];
+    [appMenu addItemWithTitle:@"关于 四点校正" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* quit = [appMenu addItemWithTitle:@"退出 四点校正" action:@selector(terminate:) keyEquivalent:@"q"];
+    quit.target = NSApp;
+    appItem.submenu = appMenu;
+
+    NSMenuItem* fileItem = [NSMenuItem new];
+    [mainMenu addItem:fileItem];
+    NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:@"文件"];
+    NSMenuItem* mi = [fileMenu addItemWithTitle:@"打开图片…" action:@selector(doOpen:) keyEquivalent:@"o"];
+    mi.target = self;
+    mi = [fileMenu addItemWithTitle:@"新建任务" action:@selector(doNew:) keyEquivalent:@"n"];
+    mi.target = self;
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    mi = [fileMenu addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
+    mi.target = nil;
+    fileItem.submenu = fileMenu;
+
+    NSMenuItem* editItem = [NSMenuItem new];
+    [mainMenu addItem:editItem];
+    NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@"编辑"];
+    mi = [editMenu addItemWithTitle:@"从剪贴板粘贴" action:@selector(doPaste:) keyEquivalent:@"v"];
+    mi.target = self;
+    editItem.submenu = editMenu;
+
+    NSMenuItem* viewItem = [NSMenuItem new];
+    [mainMenu addItem:viewItem];
+    NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:@"视图"];
+    mi = [viewMenu addItemWithTitle:@"适应窗口" action:@selector(doFit:) keyEquivalent:@"f"];
+    mi.target = self;
+    viewItem.submenu = viewMenu;
+
+    NSMenuItem* procItem = [NSMenuItem new];
+    [mainMenu addItem:procItem];
+    NSMenu* procMenu = [[NSMenu alloc] initWithTitle:@"处理"];
+    mi = [procMenu addItemWithTitle:@"变正" action:@selector(doWarp:) keyEquivalent:@"\r"];
+    mi.target = self;
+    mi = [procMenu addItemWithTitle:@"智能识别" action:@selector(doDetect:) keyEquivalent:@"i"];
+    mi.target = self;
+    mi = [procMenu addItemWithTitle:@"清除点" action:@selector(doClearPoints:) keyEquivalent:@""];
+    mi.target = self;
+    procItem.submenu = procMenu;
+
+    NSApp.mainMenu = mainMenu;
+}
+
+- (void)buildWindow {
+    _win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1240, 840)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+    _win.title = @"四点校正";
+    _win.delegate = self;
+    _win.minSize = NSMakeSize(1080, 600);
+    _win.acceptsMouseMovedEvents = YES;
+    [_win setFrameAutosaveName:@"QuadWarpNative"];
+
+    NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1240, 840)];
+    _win.contentView = root;
+
+    // 顶部工具条
+    _toolbar = [[NSView alloc] initWithFrame:NSMakeRect(0, 796, 1240, 44)];
+    _toolbar.wantsLayer = YES;
+    _toolbar.layer.backgroundColor = RGB(242, 242, 244).CGColor;
+    [root addSubview:_toolbar];
+
+    _btnOpen = mkButton(@"打开", self, @selector(doOpen:));
+    _btnPaste = mkButton(@"粘贴", self, @selector(doPaste:));
+    _btnPaste.toolTip = @"⌘V：读入剪贴板里的图片（截图也行）";
+    _btnNew = mkButton(@"新建", self, @selector(doNew:));
+    _btnNew.toolTip = @"⌘N：清空当前图片和四个点，开始下一张";
+    _ratioLabel = mkLabel(@"输出比例", 12, [NSColor labelColor]);
+    _popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 168, 24) pullsDown:NO];
+    _popup.controlSize = NSControlSizeSmall;
+    _popup.font = [NSFont systemFontOfSize:12];
+    for (int i = 0; i < kRatioCount; i++)
+        [_popup addItemWithTitle:kRatios[i]];
+    _popup.target = self;
+    _popup.action = @selector(modeChanged:);
+    _wLabel = mkLabel(@"宽", 12, [NSColor labelColor]);
+    _hLabel = mkLabel(@"高", 12, [NSColor labelColor]);
+    _fldW = mkNumberField(self);
+    _fldH = mkNumberField(self);
+    _fldW.stringValue = @"1000";
+    _fldH.stringValue = @"1000";
+    _btnWarp = mkButton(@"变正 ▶", self, @selector(doWarp:));
+    _btnDetect = mkButton(@"智能识别", self, @selector(doDetect:));
+    _btnDetect.toolTip = @"⌘I：自动找图中最像一整张纸/屏幕的四边形";
+    _btnClear = mkButton(@"清除点", self, @selector(doClearPoints:));
+    _btnFit = mkButton(@"适应", self, @selector(doFit:));
+    _chkAuto = mkCheck(@"载入时自动识别", self, @selector(chkChanged:), YES);
+    _chkPrev = mkCheck(@"实时预览", self, @selector(chkChanged:), YES);
+
+    _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, _ratioLabel,
+                                              _popup, _wLabel, _fldW, _hLabel, _fldH, _btnWarp,
+                                              _btnDetect, _btnClear, _btnFit, nil];
+    for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
+    [_toolbar addSubview:_chkAuto];
+    [_toolbar addSubview:_chkPrev];
+
+    // 画布
+    _canvas = [[QWCanvas alloc] initWithFrame:NSMakeRect(0, 26, 1240, 770)];
+    [root addSubview:_canvas];
+
+    __weak QWController* weakSelf = self;
+    _canvas.onPtsChanged = ^{ [weakSelf pointsChanged]; };
+    _canvas.onHint = ^(NSString* m) { [weakSelf setStatus:m]; };
+    _canvas.sizeProvider = ^{ return [weakSelf outSize]; };
+    _canvas.onOpenFile = ^(NSString* p) { [weakSelf loadPath:p]; };
+    _canvas.onReturn = ^{ [weakSelf doWarp:nil]; };
+
+    // 预览面板
+    _panel = [[NSView alloc] initWithFrame:NSMakeRect(904, 26, 336, 770)];
+    _panel.wantsLayer = YES;
+    _panel.layer.backgroundColor = RGB(35, 35, 38).CGColor;
+    _panel.hidden = YES;
+    [root addSubview:_panel];
+    _prevCap = mkLabel(@"预览", 12, RGB(221, 221, 221));
+    _prevCap.font = [NSFont boldSystemFontOfSize:12];
+    _prevCap.frame = NSMakeRect(12, 748, 200, 18);
+    [_panel addSubview:_prevCap];
+    _preview = [[QWPreviewView alloc] initWithFrame:NSMakeRect(12, 42, 312, 694)];
+    [_panel addSubview:_preview];
+    _prevInfo = mkLabel(@"", 11, RGB(153, 153, 153));
+    _prevInfo.alignment = NSTextAlignmentCenter;
+    _prevInfo.frame = NSMakeRect(12, 14, 312, 18);
+    [_panel addSubview:_prevInfo];
+
+    // 状态栏
+    _status = mkLabel(@"⌘O 打开图片，然后在需要摆正的四个角上依次点击（顺序随意）", 11,
+                      [NSColor secondaryLabelColor]);
+    _status.frame = NSMakeRect(12, 6, 1200, 16);
+    [root addSubview:_status];
+
+    [self layoutAll];
+    [_win makeKeyAndOrderFront:nil];
+    [_win makeFirstResponder:_canvas];
+    [self modeChanged:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(windowResized:)
+                                                 name:NSWindowDidResizeNotification
+                                               object:_win];
+}
+- (NSWindow*)window_ { return _win; }
+
+- (void)windowResized:(NSNotification*)n { [self layoutAll]; }
+
+- (void)layoutAll {
+    NSSize sz = _win.contentView.bounds.size;
+    _toolbar.frame = NSMakeRect(0, sz.height - 44, sz.width, 44);
+    CGFloat panelW = _panel.hidden ? 0 : 336;
+    _canvas.frame = NSMakeRect(0, 26, sz.width - panelW, sz.height - 44 - 26);
+    _panel.frame = NSMakeRect(sz.width - panelW, 26, panelW, sz.height - 44 - 26);
+    CGFloat panelH = sz.height - 44 - 26;
+    _preview.frame = NSMakeRect(12, 40, panelW - 24, panelH - 40 - 40);
+    _prevInfo.frame = NSMakeRect(12, 12, panelW - 24, 18);
+    _prevCap.frame = NSMakeRect(12, panelH - 28, panelW - 24, 18);
+    _status.frame = NSMakeRect(12, 6, sz.width - 400, 16);
+
+    CGFloat cy = 12;
+    CGFloat wPrev = _chkPrev.frame.size.width, wAuto = _chkAuto.frame.size.width;
+    CGFloat prevX = sz.width - wPrev - 12;
+    CGFloat autoX = prevX - wAuto - 18;
+    _chkPrev.frame = NSMakeRect(prevX, cy, wPrev, 20);
+    _chkAuto.frame = NSMakeRect(autoX, cy, wAuto, 20);
+
+    CGFloat x = 10, y = 10;
+    CGFloat popupW = 166;
+    for (NSView* v in _toolbarItems) {
+        NSRect f = v.frame;
+        if ([v isKindOfClass:[NSPopUpButton class]]) f.size.width = popupW;
+        if (v == _fldW || v == _fldH) f.size.width = 72;
+        if ([v isKindOfClass:[NSButton class]]) f.size.height = 24;
+        f.origin = NSMakePoint(x, y);
+        v.frame = f;
+        x += f.size.width + 8;
+    }
+    // 空间不够时把比例下拉框压窄，避免和复选框打架
+    CGFloat over = x - (autoX - 10);
+    if (over > 0) {
+        popupW = MAX(86, popupW - over);
+        CGFloat x2 = 10;
+        for (NSView* v in _toolbarItems) {
+            NSRect f = v.frame;
+            if ([v isKindOfClass:[NSPopUpButton class]]) f.size.width = popupW;
+            f.origin = NSMakePoint(x2, y);
+            v.frame = f;
+            x2 += f.size.width + 8;
+        }
+    }
+}
+
+// -- 窗口激活时不落点
+- (void)windowDidBecomeKey:(NSNotification*)n {
+    _canvas.suppressNextClick = YES;
+    __weak QWCanvas* weakCanvas = _canvas;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ weakCanvas.suppressNextClick = NO; });
+}
+
+// -- 状态
+- (void)setStatus:(NSString*)msg { if (msg.length) _status.stringValue = msg; }
+
+// -- 打开 / 粘贴 / 新建
+- (void)doOpen:(id)sender {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.allowedContentTypes = @[ UTTypeImage ];
+    p.allowsMultipleSelection = NO;
+    p.message = @"选择图片";
+    [p beginSheetModalForWindow:_win completionHandler:^(NSModalResponse r) {
+        if (r == NSModalResponseOK && p.URL) [self loadPath:p.URL.path];
+    }];
+}
+
+- (void)loadPath:(NSString*)path {
+    if (!path.length) return;
+    // 系统可能在窗口建好之前就把"要打开的文件"送进来，先记下
+    if (!_canvas) { _pendingPath = path; return; }
+    Img img = loadImageFile(path.fileSystemRepresentation);
+    if (!img.ok()) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"打不开";
+        a.informativeText = [NSString stringWithFormat:@"无法读取这个文件：\n%@", path];
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    NSString* base = path.lastPathComponent.stringByDeletingPathExtension;
+    _outBase = base.length ? base : @"图片";
+    NSURL* u = [NSURL fileURLWithPath:path];
+    _lastDir = u.URLByDeletingLastPathComponent.path;
+    [self useImage:img label:path.lastPathComponent];
+}
+
+- (void)doPaste:(id)sender {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    NSArray* urls = [pb readObjectsForClasses:@[ NSURL.class ] options:nil];
+    for (NSURL* u in urls) {
+        if (u.isFileURL && u.path) { [self loadPath:u.path]; return; }
+    }
+    NSArray* imgs = [pb readObjectsForClasses:@[ NSImage.class ] options:nil];
+    if (imgs.count) {
+        NSImage* ns = imgs.firstObject;
+        CGImageRef cg = [ns CGImageForProposedRect:NULL context:nil hints:nil];
+        if (cg) {
+            Img img = ImgFromCGImage(cg);
+            if (img.ok()) {
+                NSDateFormatter* df = [NSDateFormatter new];
+                df.dateFormat = @"MMdd_HHmm";
+                _outBase = [NSString stringWithFormat:@"剪贴板_%@", [df stringFromDate:[NSDate date]]];
+                [self useImage:img label:@"剪贴板"];
+                return;
+            }
+        }
+    }
+    NSAlert* a = [NSAlert new];
+    a.messageText = @"剪贴板里没有图片";
+    a.informativeText = @"先复制一张图片（截图、网页上的图都行），再按 ⌘V。";
+    [a beginSheetModalForWindow:_win completionHandler:nil];
+}
+
+- (void)doNew:(id)sender {
+    _outBase = @"校正结果";
+    [_canvas clearImage];
+    _prevImg = Img();
+    _prevScale = 1;
+    _panel.hidden = YES;
+    [_preview clearImage];
+    _prevInfo.stringValue = @"";
+    _updating = YES;
+    _fldW.stringValue = @"1000";
+    _fldH.stringValue = @"1000";
+    _updating = NO;
+    _win.title = @"四点校正";
+    [self setStatus:@"新任务：⌘V 粘贴剪贴板图片 / ⌘O 打开文件 / 也可以直接把图拖进来"];
+    [self layoutAll];
+    [_win makeFirstResponder:_canvas];
+}
+
+- (void)useImage:(const Img&)img label:(NSString*)label {
+    _canvas.suppressNextClick = NO;
+    [_canvas setImage:img];
+    _win.title = [NSString stringWithFormat:@"四点校正 — %@", label];
+    [_win makeFirstResponder:_canvas];
+
+    const Img& arr = *[_canvas imagePtr];
+    CGFloat maxSide = MAX(arr.w, arr.h);
+    _prevScale = MIN(1.0, 1100.0 / MAX(maxSide, 1));
+    if (_prevScale < 1.0) {
+        _prevImg = resizeArea(arr, MAX(1, (int)lround(arr.w * _prevScale)),
+                              MAX(1, (int)lround(arr.h * _prevScale)));
+    } else {
+        _prevImg = arr;
+    }
+    [self refreshPreview];
+    [self setStatus:[NSString stringWithFormat:@"已载入 %d×%d", arr.w, arr.h]];
+    if (_chkAuto.state == NSControlStateValueOn) [self doDetect:nil];
+}
+
+// -- 尺寸模式
+- (void)modeChanged:(id)sender {
+    NSInteger idx = _popup.indexOfSelectedItem;
+    if (idx < 0) idx = 0;
+    CGFloat v = kRatioValues[idx];
+    if (v == -1) { _mode = 0; _ratio = 0; }
+    else if (v == -2) { _mode = 1; _ratio = 0; }
+    else { _mode = 2; _ratio = v; }
+
+    _fldW.enabled = (_mode != 0);
+    _fldH.enabled = (_mode == 1);
+    if (_mode == 0) {
+        [self applyAutoSize];
+    } else if (_mode == 1) {
+        if (_canvas.pointCount == 4) [self applyAutoSize];
+    } else {
+        if (_canvas.pointCount == 4) {
+            float q[8], o[8];
+            [_canvas getQuad:q];
+            orderPoints(q, o);
+            int w, h;
+            autoSize(o, w, h);
+            _updating = YES;
+            _fldW.stringValue = [NSString stringWithFormat:@"%d", w];
+            _updating = NO;
+        }
+        [self syncHeight];
+    }
+    _canvas.needsDisplay = YES;
+    if (_canvas.pointCount == 4) {
+        NSSize s = [self outSize];
+        [self setStatus:[NSString stringWithFormat:@"四点已就位，输出 %d × %d，按回车或点「变正」",
+                                                   (int)s.width, (int)s.height]];
+    }
+    [self refreshPreview];
+}
+- (void)applyAutoSize {
+    if (_canvas.pointCount != 4) return;
+    float q[8], o[8];
+    [_canvas getQuad:q];
+    orderPoints(q, o);
+    int w, h;
+    autoSize(o, w, h);
+    _updating = YES;
+    _fldW.stringValue = [NSString stringWithFormat:@"%d", w];
+    _fldH.stringValue = [NSString stringWithFormat:@"%d", h];
+    _updating = NO;
+}
+- (void)syncHeight {
+    if (_mode == 2 && _ratio > 0) {
+        int w = _fldW.intValue;
+        _updating = YES;
+        _fldH.stringValue = [NSString stringWithFormat:@"%d", MAX(2, (int)lround(w / _ratio))];
+        _updating = NO;
+    }
+}
+- (int)fieldValue:(NSTextField*)f {
+    int v = f.intValue;
+    if (v < 2) v = 2;
+    if (v > 30000) v = 30000;
+    return v;
+}
+- (NSSize)outSize {
+    if (_mode == 0 && _canvas.pointCount == 4) {
+        float q[8], o[8];
+        [_canvas getQuad:q];
+        orderPoints(q, o);
+        int w, h;
+        autoSize(o, w, h);
+        return NSMakeSize(w, h);
+    }
+    if (_mode == 2 && _ratio > 0) {
+        int w = [self fieldValue:_fldW];
+        return NSMakeSize(w, MAX(2, (int)lround(w / _ratio)));
+    }
+    return NSMakeSize([self fieldValue:_fldW], [self fieldValue:_fldH]);
+}
+
+// 数字框改动
+- (void)controlTextDidChange:(NSNotification*)note {
+    if (_updating) return;
+    if (_mode == 2) [self syncHeight];
+    [self schedulePreview];
+}
+- (void)controlTextDidEndEditing:(NSNotification*)note {
+    [self modeChanged:nil];
+}
+
+- (void)chkChanged:(id)sender { [self refreshPreview]; }
+
+// -- 点位变化
+- (void)pointsChanged {
+    NSInteger n = _canvas.pointCount;
+    if (_mode == 0) [self applyAutoSize];
+    if (n == 4) {
+        NSSize s = [self outSize];
+        [self setStatus:[NSString stringWithFormat:@"四点已就位，输出 %d × %d，按回车或点「变正」",
+                                                   (int)s.width, (int)s.height]];
+        _panel.hidden = NO;
+    } else {
+        [self setStatus:[NSString stringWithFormat:@"已点 %ld/4 个角，顺序随意，点多了可以右键删掉",
+                                                   (long)n]];
+        _panel.hidden = YES;
+    }
+    [self layoutAll];
+    [self schedulePreview];
+}
+
+// -- 预览
+- (void)schedulePreview {
+    [_debounce invalidate];
+    _debounce = [NSTimer scheduledTimerWithTimeInterval:0.09
+                                                 target:self
+                                               selector:@selector(refreshPreview)
+                                               userInfo:nil
+                                                repeats:NO];
+}
+
+- (void)refreshPreview {
+    NSInteger n = _canvas.pointCount;
+    if (![_canvas hasImage] || n != 4 || _chkPrev.state != NSControlStateValueOn) {
+        if (n != 4) {
+            _panel.hidden = YES;
+            [self layoutAll];
+        } else {
+            _panel.hidden = NO;
+            [self layoutAll];
+            [_preview clearImage];
+            _prevInfo.stringValue = @"已关闭实时预览";
+        }
+        return;
+    }
+    if (!_prevImg.ok()) return;
+    NSSize os = [self outSize];
+    CGFloat s = _prevScale;
+    float quad[8];
+    [_canvas getQuad:quad];
+    float qs[8];
+    for (int i = 0; i < 8; i++) qs[i] = quad[i] * s;
+    Img out = warpByQuad(_prevImg, qs, MAX(2, (int)lround(os.width * s)),
+                         MAX(2, (int)lround(os.height * s)));
+    if (!out.ok()) return;
+    CGImageRef cg = ImgToCGImage(out);
+    if (cg) [_preview takeImage:cg];
+    _panel.hidden = NO;
+    [self layoutAll];
+    _prevInfo.stringValue = [NSString stringWithFormat:@"%d × %d", (int)os.width, (int)os.height];
+}
+
+// -- 智能识别
+- (void)doDetect:(id)sender {
+    if (![_canvas hasImage]) {
+        [self setStatus:@"先弄一张图进来再识别"];
+        return;
+    }
+    [self setStatus:@"正在识别…"];
+    _status.needsDisplay = YES;
+    [_status displayIfNeeded];
+
+    const Img& arr = *[_canvas imagePtr];
+    float q[8];
+    float score = 0;
+    bool ok = detectQuad(arr, q, score);
+
+    if (!ok || score < 0.40f) {
+        [_canvas clearPoints];
+        [self setStatus:@"没找到足够可信的四边形（可能是一堆散的物体），请手动点四个角"];
+        return;
+    }
+    [_canvas setQuad:q];
+    if (score >= 0.55f)
+        [self setStatus:[NSString stringWithFormat:@"自动识别完成（把握 %.0f%%）；不准就拖动点位微调",
+                                                   score * 100]];
+    else
+        [self setStatus:[NSString stringWithFormat:@"自动识别把握不大（%.0f%%），请核对后微调这四个点",
+                                                   score * 100]];
+}
+
+- (void)doClearPoints:(id)sender {
+    [_canvas clearPoints];
+    [self layoutAll];
+}
+- (void)doFit:(id)sender { [_canvas fit]; }
+
+// -- 变正
+- (void)doWarp:(id)sender {
+    if (![_canvas hasImage]) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"先打开图片";
+        a.informativeText = @"请先打开一张图片。";
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    if (_canvas.pointCount != 4) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"还差几个点";
+        a.informativeText = [NSString stringWithFormat:@"需要四个角，现在有 %ld 个。",
+                                                       (long)_canvas.pointCount];
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    NSSize os = [self outSize];
+    if (os.width < 2 || os.height < 2) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"尺寸太小";
+        a.informativeText = @"输出的宽高至少要是 2 像素。";
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    float q[8];
+    [_canvas getQuad:q];
+    Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+    if (!out.ok()) {
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"处理失败";
+        a.informativeText = @"透视变换没能完成，换个图片或调整四个点再试。";
+        [a beginSheetModalForWindow:_win completionHandler:nil];
+        return;
+    }
+    __weak QWController* weakSelf = self;
+    _result = [[QWResultSheet alloc] initWithImg:out
+                                           base:_outBase
+                                            dir:_lastDir ?: NSHomeDirectory()
+                                         parent:_win
+                                        onSaved:^(NSString* dir) {
+                                            QWController* s2 = weakSelf;
+                                            if (s2) s2->_lastDir = dir;
+                                        }];
+    [_result present];
+}
+@end
+
+// ---------------------------------------------------------------- 入口
+
+static QWController* gController = nil;
+
+int main(int argc, char** argv) {
+    @autoreleasepool {
+        gT0 = nowSec();
+        // 命令行：--detect <图片> 打印识别结果，便于排查
+        if (argc >= 3 && strcmp(argv[1], "--detect") == 0) {
+            Img im = loadImageFile(argv[2]);
+            if (!im.ok()) {
+                fprintf(stderr, "读图失败\n");
+                return 2;
+            }
+            float q[8], sc = 0;
+            bool ok = detectQuad(im, q, sc);
+            if (ok) {
+                printf("%.3f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f\n", sc, q[0], q[1], q[2],
+                       q[3], q[4], q[5], q[6], q[7]);
+            } else {
+                printf("0\n");
+            }
+            return ok ? 0 : 1;
+        }
+
+        NSApplication* app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        gController = [QWController new];
+        app.delegate = gController;
+        [app run];
+    }
+    return 0;
+}

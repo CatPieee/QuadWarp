@@ -11,6 +11,10 @@
 #include <vector>
 #include <filesystem>
 
+#ifdef _WIN32
+#  include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 static void usage() {
@@ -36,6 +40,24 @@ static void usage() {
         "  qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out out.png\n");
 }
 
+// Windows 上 fs::path 会把窄字符串按本地代码页解释，中文路径得走 u8path；
+// 反向取字符串时同理，要用 UTF-8 版本，否则中文名会变成乱码。
+static fs::path toPath(const std::string& s) {
+#ifdef _WIN32
+    return fs::u8path(s);
+#else
+    return fs::path(s);
+#endif
+}
+
+static std::string fromPath(const fs::path& p) {
+#ifdef _WIN32
+    return p.u8string();
+#else
+    return p.string();
+#endif
+}
+
 static bool parseCorners(const char* s, float q[8]) {
     std::vector<float> v;
     const char* p = s;
@@ -59,12 +81,17 @@ static const Ratio kRatios[] = {
     {"card", 85.6, 54.0},
 };
 
-int main(int argc, char** argv) {
-    if (argc < 3) { usage(); return 1; }
+static int run(const std::vector<std::string>& args) {
+    if (args.size() < 3) { usage(); return 1; }
 
-    std::string cmd = argv[1];
-    std::string inPath = argv[2];
+    std::string cmd = args[1];
+    std::string inPath = args[2];
     if (cmd == "-h" || cmd == "--help" || cmd == "help") { usage(); return 0; }
+    if (cmd != "detect" && cmd != "warp" && cmd != "auto") {
+        fprintf(stderr, "不认识的命令: %s\n", cmd.c_str());
+        usage();
+        return 1;
+    }
 
     float corners[8];
     bool haveCorners = false;
@@ -73,12 +100,15 @@ int main(int argc, char** argv) {
     bool jpeg = false;
     double minScore = 0.4;
 
-    for (int i = 3; i < argc; i++) {
-        std::string a = argv[i];
+    for (size_t i = 3; i < args.size(); i++) {
+        const std::string& a = args[i];
         auto next = [&](const char* def) -> std::string {
-            return (i + 1 < argc) ? std::string(argv[++i]) : std::string(def);
+            return (i + 1 < args.size()) ? args[++i] : std::string(def);
         };
-        if (a == "--corners") { if (!parseCorners(next("").c_str(), corners)) { fprintf(stderr, "四个角格式不对，要 8 个数\n"); return 1; } haveCorners = true; }
+        if (a == "--corners") {
+            if (!parseCorners(next("").c_str(), corners)) { fprintf(stderr, "四个角格式不对，要 8 个数\n"); return 1; }
+            haveCorners = true;
+        }
         else if (a == "--out") outPath = next("");
         else if (a == "--suffix") suffix = next("_校正");
         else if (a == "--ratio") ratio = next("");
@@ -131,13 +161,16 @@ int main(int argc, char** argv) {
         autoSize(ordered, w0, h0);
         outH = (int)lround((double)outW * h0 / (w0 ? w0 : 1));
     }
+    if (outW <= 0 || outH <= 0) { fprintf(stderr, "输出尺寸算不出来\n"); return 1; }
 
     Img out = warpByQuad(src, ordered, outW, outH);
     if (!out.ok()) { fprintf(stderr, "变换失败\n"); return 1; }
 
     if (outPath.empty()) {
-        fs::path p(inPath);
-        outPath = (p.parent_path() / (p.stem().string() + suffix + (jpeg ? ".jpg" : ".png"))).string();
+        fs::path p = toPath(inPath);
+        std::string stem = fromPath(p.stem());
+        fs::path dir = p.parent_path();
+        outPath = fromPath(dir / toPath(stem + suffix + (jpeg ? ".jpg" : ".png")));
     }
     if (!saveImageFile(out, outPath.c_str(), jpeg, quality)) {
         fprintf(stderr, "写不了文件: %s\n", outPath.c_str());
@@ -146,3 +179,27 @@ int main(int argc, char** argv) {
     printf("输出 %dx%d -> %s\n", outW, outH, outPath.c_str());
     return 0;
 }
+
+#ifdef _WIN32
+static std::string wideToUtf8(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return std::string();
+    std::string s((size_t)n - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    int argc = 0;
+    wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; i++) args.push_back(wideToUtf8(wargv[i]));
+    if (wargv) LocalFree(wargv);
+    return run(args);
+}
+#else
+int main(int argc, char** argv) {
+    return run(std::vector<std::string>(argv, argv + argc));
+}
+#endif

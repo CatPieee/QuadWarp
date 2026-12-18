@@ -93,6 +93,7 @@ Output order is always top-left, top-right, bottom-right, bottom-left, regardles
 
 - Readable formats: JPEG, PNG, BMP, TGA, PNM (macOS also reads HEIC, TIFF, WebP through ImageIO)
 - EXIF orientation is applied for JPEG; other formats are assumed upright
+- On Windows all paths are handled as UTF-8 (files are opened through the wide-char API), so Chinese folder and file names work
 - No live preview, no magnifier, no clipboard paste — the CLI is for batch work
 
 A Qt (or wxWidgets) GUI port would bring the windowed experience to Windows and Linux; the algorithm layer is already platform-neutral, so that port is a UI-only job.

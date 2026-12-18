@@ -19,11 +19,39 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#  include <windows.h>
+#endif
+
 namespace {
+
+// Windows 下 fopen 按本地代码页解释文件名，中文路径会写错名。
+// 统一约定：传进来的路径都是 UTF-8，Windows 上转成宽字符再开文件。
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return std::wstring();
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    return w;
+}
+#endif
+
+FILE* openUtf8(const char* path, const char* mode) {
+#ifdef _WIN32
+    std::wstring wpath = utf8ToWide(path);
+    std::wstring wmode;
+    for (const char* p = mode; *p; p++) wmode.push_back((wchar_t)*p);
+    return _wfopen(wpath.c_str(), wmode.c_str());
+#else
+    return fopen(path, mode);
+#endif
+}
 
 std::vector<unsigned char> readAll(const char* path, bool& ok) {
     ok = false;
-    FILE* f = fopen(path, "rb");
+    FILE* f = openUtf8(path, "rb");
     if (!f) return {};
     std::vector<unsigned char> buf;
     unsigned char tmp[65536];
@@ -120,9 +148,23 @@ Img loadImageFile(const char* path) {
     return applyOrientation(im, exifOrientation(buf.data(), buf.size()));
 }
 
+struct FileSink { FILE* f; bool ok; };
+
+void writeToFile(void* ctx, void* data, int size) {
+    FileSink* sink = (FileSink*)ctx;
+    if (fwrite(data, 1, (size_t)size, sink->f) != (size_t)size) sink->ok = false;
+}
+
 bool saveImageFile(const Img& img, const char* path, bool jpeg, int quality) {
     if (!img.ok()) return false;
+    FILE* f = openUtf8(path, "wb");
+    if (!f) return false;
+    FileSink sink{f, true};
+    int rc;
     if (jpeg)
-        return stbi_write_jpg(path, img.w, img.h, img.c, img.px.data(), quality) != 0;
-    return stbi_write_png(path, img.w, img.h, img.c, img.px.data(), img.w * img.c) != 0;
+        rc = stbi_write_jpg_to_func(writeToFile, &sink, img.w, img.h, img.c, img.px.data(), quality);
+    else
+        rc = stbi_write_png_to_func(writeToFile, &sink, img.w, img.h, img.c, img.px.data(), img.w * img.c);
+    fclose(f);
+    return rc != 0 && sink.ok;
 }

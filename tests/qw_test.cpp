@@ -65,6 +65,13 @@ static Img makeTestImage() {
 }
 
 int main(int argc, char** argv) {
+    // never write into the real settings of the machine running the tests
+    {
+        const char* dir = std::getenv("TMPDIR");
+        static std::string scratch = std::string(dir ? dir : "/tmp") + "qw_test_settings";
+        std::filesystem::create_directories(scratch);
+        setenv("QW_CONFIG_DIR", scratch.c_str(), 1);
+    }
     // portable temp directory
     std::error_code ec;
     std::filesystem::path tmp = std::filesystem::temp_directory_path(ec);

@@ -62,6 +62,7 @@ struct QwRect {
 
 class QwUi {
 public:
+    QwUi();
     // Text width measurement supplied by the back end (UTF-8, font size)
     typedef float (*MeasureFn)(void* ctx, const char* utf8, float size);
     void setMeasure(MeasureFn fn, void* ctx) { _measure = fn; _mctx = ctx; }
@@ -120,6 +121,9 @@ public:
     // Recompute the control rectangles (needed after a label changes width).
     void layout();
 
+    QwRect loupeRect();      // where the magnifier currently sits (tests and front ends)
+    bool loupeVisible() const;
+
 private:
     void fitParams(float& scale, float& ox, float& oy) const;
     void imgToScreen(float ix, float iy, float& sx, float& sy) const;
@@ -138,6 +142,9 @@ private:
     void setStatus(std::string s);
     bool quad(float q[8]) const;
     void drawSidebar(std::vector<QwCmd>& out);
+    void drawLoupe(std::vector<QwCmd>& out);
+    void refreshLoupe(const QwPt& target);
+    void saveLoupeSpot();
     int listRowAt(float x, float y) const;
     void revealRow(int i);
     void advanceAfterSave();
@@ -149,6 +156,12 @@ private:
     std::string _outBase;  // export name without extension
     std::string _status;
 
+    Img _loupe;            // magnified 18 x 18 patch, rebuilt when the target moves
+    QwPt _loupeAt;         // target it was built for (image pixels)
+    bool _loupeBuilt = false;
+    float _loupeOffX = 0, _loupeOffY = 0;   // offset from the default bottom-right spot
+    bool _loupePlaced = false;
+
     std::vector<std::string> _list;   // batch: files to work through, in list order
     std::vector<char> _listDone;
     int _listSel = -1;
@@ -156,7 +169,9 @@ private:
     QwRect _rList;
 
     std::vector<QwPt> _pts;
-    int _sel = -1, _drag = -1;      // -1 none, -2 panning the view
+    QwPt _hoverImg;                 // pointer in image pixels, for the magnifier
+    bool _hoverValid = false;
+    int _sel = -1, _drag = -1;      // -1 none, -2 panning the view, -3 dragging the magnifier
     float _dragX = 0, _dragY = 0;
 
     float _zoom = 1.0f, _panX = 0, _panY = 0;

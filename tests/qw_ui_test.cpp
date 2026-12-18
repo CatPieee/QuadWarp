@@ -5,12 +5,15 @@
 // CI platform, no display needed.
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "qw_core.h"
 #include "qw_io.h"
 #include "qw_i18n.h"
+#include "qw_prefs.h"
 #include "qw_ui_model.h"
 
 namespace fs = std::filesystem;
@@ -122,9 +125,44 @@ static void batchPass(const char* sample) {
     check(ui.selectPrev(err) || ui.listSel() == 0, "previous stops at the first image");
 
     fs::remove_all(dir, ec);
+
+}
+
+
+// The magnifier sits in the corner, its grip drags it, and the spot is remembered.
+static void loupePass(const char* sample) {
+    std::string err;
+    QwUi m;
+    m.resize(1240, 840);
+    {
+        check(m.loadFile(sample, err), "magnifier: image opens");
+        const QwRect r0 = m.loupeRect();
+        check(r0.w > 0, "magnifier has a box");
+        m.mouseDrag(r0.x + 10, r0.y + 10);      // a drag without a press does nothing
+        check(std::fabs(m.loupeRect().x - r0.x) < 0.5f, "no move without a press");
+        m.mouseDown(r0.x + 10, r0.y + 10, false, false);   // grab the grip corner
+        m.mouseDrag(r0.x - 200, r0.y - 150);
+        m.mouseUp(r0.x - 200, r0.y - 150);
+        const QwRect r1 = m.loupeRect();
+        check(r1.x < r0.x - 150, "the grip moves the magnifier");
+        QwUi again;                              // a fresh window reads the saved spot back
+        again.resize(1240, 840);
+        check(std::fabs(again.loupeRect().x - r1.x) < 2.f &&
+              std::fabs(again.loupeRect().y - r1.y) < 2.f, "the spot comes back next launch");
+        qwPrefRemove("loupe.dx");
+        qwPrefRemove("loupe.dy");
+        qwPrefFlush();
+    }
 }
 
 int main(int argc, char** argv) {
+    // keep the test off the real settings file
+    {
+        const char* dir = std::getenv("TMPDIR");
+        static std::string scratch = std::string(dir ? dir : "/tmp") + "qw_ui_test_settings";
+        fs::create_directories(scratch);
+        setenv("QW_CONFIG_DIR", scratch.c_str(), 1);
+    }
     if (argc < 2) {
         printf("usage: qw_ui_test <sample image>\n");
         return 2;
@@ -144,5 +182,6 @@ int main(int argc, char** argv) {
     batchPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
+    loupePass(argv[1]);
     return gFails == 0 ? 0 : 1;
 }

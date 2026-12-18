@@ -44,7 +44,8 @@ struct QwColors {
 };
 
 // Mode setters/getters. QW_THEME_AUTO resolves through the system hint below.
-void qwSetTheme(int mode);
+void qwSetTheme(int mode);         // also remembers the choice
+void qwThemeLoadSaved();           // apply what was remembered (call before parsing --theme)
 int  qwThemeMode();          // mode as chosen (QW_THEME_AUTO / LIGHT / DARK)
 int  qwTheme();              // palette in effect (QW_THEME_LIGHT / QW_THEME_DARK)
 void qwCycleTheme();         // Auto -> Light -> Dark -> Auto

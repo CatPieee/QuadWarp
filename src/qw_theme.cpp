@@ -1,5 +1,6 @@
 // QuadWarp -- light/dark palette and theme mode. See qw_theme.h.
 #include "qw_theme.h"
+#include "qw_prefs.h"
 
 namespace {
 
@@ -60,6 +61,13 @@ bool dark() { return gMode == QW_THEME_AUTO ? gSystemDark : gMode == QW_THEME_DA
 
 void qwSetTheme(int mode) {
     gMode = (mode == QW_THEME_LIGHT || mode == QW_THEME_DARK) ? mode : QW_THEME_AUTO;
+    qwPrefSet("theme", gMode == QW_THEME_DARK ? "dark" : gMode == QW_THEME_LIGHT ? "light" : "auto");
+    qwPrefFlush();
+}
+
+void qwThemeLoadSaved() {
+    const std::string v = qwPrefGet("theme", "auto");
+    qwSetTheme(v == "dark" ? QW_THEME_DARK : v == "light" ? QW_THEME_LIGHT : QW_THEME_AUTO);
 }
 
 int qwThemeMode() { return gMode; }

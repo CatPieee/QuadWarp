@@ -5,6 +5,7 @@
 // missing from the table is shown as-is (English), so a forgotten entry can never
 // break a window -- at worst one label stays untranslated.
 #include "qw_i18n.h"
+#include "qw_prefs.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +33,10 @@ const Entry kTable[] = {
 
     // ---- menus ----
     {"Language", "语言"},
+    {"Magnifier moved; it stays there", "放大镜已移动，位置会记住"},
+    {"%lu of %lu done", "%lu / %lu 已完成"},
+    {"Loupe moved; double-click it to put it back", "放大镜已移动，双击可复位"},
+    {"Loupe back in the corner", "放大镜已回到右下角"},
     {"Theme", "主题"},
 
     // ---- batch list ----
@@ -222,6 +227,8 @@ int detect() {
 
 void qwSetLanguage(int lang) {
     gAuto = (lang == QW_LANG_AUTO);
+    qwPrefSet("language", gAuto ? "auto" : lang == QW_LANG_EN ? "en" : "zh");
+    qwPrefFlush();
     if (lang == QW_LANG_AUTO) lang = detect();
     gLang = (lang == QW_LANG_EN) ? QW_LANG_EN : QW_LANG_ZH;
 }
@@ -229,6 +236,17 @@ void qwSetLanguage(int lang) {
 int qwLanguage() { return gLang; }
 
 bool qwLanguageIsAuto() { return gAuto; }
+
+void qwSetDetectedLanguage(int lang) {
+    gLang = (lang == QW_LANG_EN) ? QW_LANG_EN : QW_LANG_ZH;
+}
+
+void qwLanguageLoadSaved() {
+    const std::string v = qwPrefGet("language", "auto");
+    if (v == "en") gLang = QW_LANG_EN, gAuto = false;
+    else if (v == "zh") gLang = QW_LANG_ZH, gAuto = false;
+    else { gAuto = true; gLang = detect(); }
+}
 
 int qwDetectLanguage() { return detect(); }
 

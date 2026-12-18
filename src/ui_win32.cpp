@@ -604,7 +604,35 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
+// A GUI build has no console, so --help / --version get a message box instead
+static bool showInfoArgWin() {
+    int argc = 0;
+    LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!av) return false;
+    bool handled = false;
+    std::string text;
+    for (int i = 1; i < argc; ++i) {
+        if (!wcscmp(av[i], L"--version") || !wcscmp(av[i], L"-v"))
+            text = "QuadWarp " QW_VERSION, handled = true;
+        else if (!wcscmp(av[i], L"--help") || !wcscmp(av[i], L"-h"))
+            text = "QuadWarp " QW_VERSION "\n\n"
+                   "Warp a photo by clicking four corners onto a rectangle.\n\n"
+                   "quadwarp [options] [image-or-folder ...]\n"
+                   "  --lang en|zh, --theme auto|light|dark, --detect <image>\n"
+                   "Keys: 1-4 corners, Enter warps, R clears, Ctrl+O opens,\n"
+                   "Ctrl+V pastes, Ctrl+N starts a new task.",
+            handled = true;
+        if (handled) break;
+    }
+    LocalFree(av);
+    if (!handled) return false;
+    MessageBoxW(nullptr, utf8ToWide(text.c_str()).c_str(), utf8ToWide("QuadWarp").c_str(),
+                MB_OK | MB_ICONINFORMATION);
+    return true;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    if (showInfoArgWin()) return 0;
     QwUi ui;
     gUi = &ui;
     ui.setMeasure(measureText, nullptr);
@@ -622,9 +650,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     RECT rc = {0, 0, 1240, 840};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    // Language: follow the system UI language, --lang overrides it
-    qwSetLanguage(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE ? QW_LANG_ZH
-                                                                           : QW_LANG_EN);
+    // Remembered settings first, then the command line overrides them, then the
+    // system language fills in when the user never picked one
+    qwThemeLoadSaved();
+    qwLanguageLoadSaved();
     {
         int argc = 0;
         LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -638,6 +667,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         }
         if (av) LocalFree(av);
     }
+    if (qwLanguageIsAuto())
+        qwSetDetectedLanguage(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE
+                                  ? QW_LANG_ZH : QW_LANG_EN);
     std::wstring title = trw("QuadWarp");
     gWnd = CreateWindowExW(0, L"QuadWarpWindow", title.c_str(),
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,

@@ -62,6 +62,8 @@ if(APPLE AND QUADWARP_BUILD_GUI)
         src/qw_io.mm
         src/qw_i18n.cpp
         src/qw_theme.cpp
+    src/qw_prefs.cpp
+    src/qw_cli.cpp
         src/qw_formats.cpp
         src/qw_ui.mm
     )
@@ -114,6 +116,8 @@ if(WIN32 AND QUADWARP_BUILD_GUI)
         src/qw_io_portable.cpp
         src/qw_i18n.cpp
         src/qw_theme.cpp
+    src/qw_prefs.cpp
+    src/qw_cli.cpp
         src/qw_formats.cpp
         src/qw_ui_model.cpp
         src/ui_win32.cpp
@@ -141,6 +145,8 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
             src/qw_io_portable.cpp
             src/qw_i18n.cpp
             src/qw_theme.cpp
+    src/qw_prefs.cpp
+    src/qw_cli.cpp
             src/qw_formats.cpp
             src/qw_ui_model.cpp
             src/ui_linux.cpp
@@ -158,14 +164,24 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
     endif()
 endif()
 
+# every target knows its own version, for --version
+foreach(tgt QuadWarp)
+    if(TARGET ${tgt})
+        target_compile_definitions(${tgt} PRIVATE QW_VERSION="${PROJECT_VERSION}")
+    endif()
+endforeach()
+
 # ---- regression tests ----
 if(QUADWARP_BUILD_TESTS)
     add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
     # UI model test: no window, just the click four corners -> warp -> save chain
     add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC}
-                 src/qw_i18n.cpp src/qw_theme.cpp src/qw_formats.cpp src/qw_ui_model.cpp)
+                 src/qw_i18n.cpp src/qw_theme.cpp
+                 src/qw_prefs.cpp src/qw_cli.cpp src/qw_formats.cpp src/qw_ui_model.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_ui_test PRIVATE ${QW_MSVC_FLAGS})
+    target_compile_definitions(qw_ui_test PRIVATE QW_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(qw_test PRIVATE QW_VERSION="${PROJECT_VERSION}")
     target_include_directories(qw_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_test PRIVATE ${QW_MSVC_FLAGS})
     if(APPLE)

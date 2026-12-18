@@ -5,6 +5,7 @@
 #include "qw_i18n.h"
 #include "qw_theme.h"
 #include "qw_io.h"
+#include "qw_cli.h"
 #include <string>
 #include <vector>
 #include <cmath>
@@ -840,6 +841,7 @@ static const CGFloat kLoupeMargin = 14;
     NSTableView* _table;
     NSMutableArray<NSString*>* _files;
     NSMutableIndexSet* _doneIdx;
+    NSTextField* _listHead;      // "3 of 5 done" above the batch list
     NSInteger _selIdx;
     BOOL _loadingRow;
 }
@@ -1329,6 +1331,12 @@ static const int kRatioCount = 11;
     _listPane.drawsBackground = NO;
     _listPane.borderType = NSNoBorder;
     _listPane.hidden = YES;
+
+    _listHead = [NSTextField labelWithString:@""];
+    _listHead.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _listHead.textColor = COL(qwColors().muted);
+    _listHead.hidden = YES;
+    [_rootView addSubview:_listHead];
     _listPane.wantsLayer = YES;
     _listPane.drawsBackground = NO;
     _listPane.backgroundColor = [NSColor clearColor];
@@ -1483,7 +1491,9 @@ static BOOL systemPrefersDark(void) {
     _toolbar.frame = NSMakeRect(0, sz.height - 44, sz.width, 44);
     CGFloat panelW = _panel.hidden ? 0 : 336;
     CGFloat listW = _listPane.hidden ? 0 : 208;
-    _listPane.frame = NSMakeRect(0, 26, listW, sz.height - 44 - 26);
+    CGFloat listH = sz.height - 44 - 26;
+    _listPane.frame = NSMakeRect(0, 26, listW, listH - 20);
+    _listHead.frame = NSMakeRect(8, 26 + listH - 18, listW - 12, 16);
     _canvas.frame = NSMakeRect(listW, 26, sz.width - panelW - listW, sz.height - 44 - 26);
     _panel.frame = NSMakeRect(sz.width - panelW, 26, panelW, sz.height - 44 - 26);
     CGFloat panelH = sz.height - 44 - 26;
@@ -1594,6 +1604,7 @@ static BOOL systemPrefersDark(void) {
         [_files addObject:[NSString stringWithUTF8String:f.c_str()]];
     _listPane.hidden = (_files.count < 2);
     [_table reloadData];
+    [self refreshListHead];
     [self layoutAll];
     [self loadIndex:0];
 }
@@ -1627,11 +1638,21 @@ static BOOL systemPrefersDark(void) {
 - (void)doNextImage:(id)sender { [self stepImage:YES]; }
 - (void)doPrevImage:(id)sender { [self stepImage:NO]; }
 
+// "2 of 5 done" over the list, so the batch has a visible progress figure
+- (void)refreshListHead {
+    if (_files.count < 2) { _listHead.hidden = YES; return; }
+    _listHead.hidden = NO;
+    _listHead.stringValue = [NSString stringWithFormat:TL("%lu of %lu done"),
+                             (unsigned long)_doneIdx.count, (unsigned long)_files.count];
+    _listHead.textColor = COL(qwColors().muted);
+}
+
 // After a successful save: tick the row, then move on to the next one still to do
 - (void)batchAdvance {
     if (_files.count == 0 || _selIdx < 0) return;
     [_doneIdx addIndex:(NSUInteger)_selIdx];
     [_table reloadData];
+    [self refreshListHead];
     for (NSInteger i = _selIdx + 1; i < (NSInteger)_files.count; i++) {
         if (![_doneIdx containsIndex:(NSUInteger)i]) { [self loadIndex:i]; return; }
     }
@@ -1998,6 +2019,10 @@ static QWController* gController = nil;
 int main(int argc, char** argv) {
     @autoreleasepool {
         gT0 = nowSec();
+        {
+            int code = 0;
+            if (qwCliInfo(argc, argv, &code)) return code;
+        }
         // Command line: --detect <image> prints the detection result for troubleshooting
         if (argc >= 3 && strcmp(argv[1], "--detect") == 0) {
             Img im = loadImageFile(argv[2]);
@@ -2016,10 +2041,10 @@ int main(int argc, char** argv) {
             return ok ? 0 : 1;
         }
 
-        // Language: follow the system's preferred language, --lang overrides it
-        NSString* pref = NSLocale.preferredLanguages.firstObject;
-        qwSetLanguage(pref.length ? ([pref hasPrefix:@"zh"] ? QW_LANG_ZH : QW_LANG_EN)
-                                  : QW_LANG_AUTO);
+        // Remembered settings first, --lang / --theme override them, and the system
+        // language fills in only when the user never picked one
+        qwThemeLoadSaved();
+        qwLanguageLoadSaved();
         for (int i = 1; i + 1 < argc; ++i) {
             if (strcmp(argv[i], "--lang") == 0)
                 qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);
@@ -2027,6 +2052,12 @@ int main(int argc, char** argv) {
                 qwSetTheme(strncmp(argv[i + 1], "dark", 4) == 0 ? QW_THEME_DARK
                            : strncmp(argv[i + 1], "light", 5) == 0 ? QW_THEME_LIGHT
                                                                   : QW_THEME_AUTO);
+        }
+
+        if (qwLanguageIsAuto()) {
+            NSString* pref = NSLocale.preferredLanguages.firstObject;
+            if (pref.length)
+                qwSetDetectedLanguage([pref hasPrefix:@"zh"] ? QW_LANG_ZH : QW_LANG_EN);
         }
 
         NSApplication* app = [NSApplication sharedApplication];

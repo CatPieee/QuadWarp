@@ -330,6 +330,10 @@ bool resizeFb(Gfx& g, int w, int h) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    {
+        int code = 0;
+        if (qwCliInfo(argc, argv, &code)) return code;
+    }
     Gfx g;
     g.dpy = XOpenDisplay(nullptr);
     if (!g.dpy) {
@@ -351,7 +355,8 @@ int main(int argc, char** argv) {
     g.win = XCreateWindow(g.dpy, RootWindow(g.dpy, g.screen), 60, 60, 1240, 840, 0,
                           CopyFromParent, InputOutput, CopyFromParent,
                           CWBackPixel | CWEventMask, &swa);
-    qwSetLanguage(QW_LANG_AUTO);
+    qwThemeLoadSaved();
+    qwLanguageLoadSaved();
     for (int i = 1; i + 1 < argc; ++i) {
         if (strcmp(argv[i], "--lang") == 0)
             qwSetLanguage(strncmp(argv[i + 1], "en", 2) == 0 ? QW_LANG_EN : QW_LANG_ZH);

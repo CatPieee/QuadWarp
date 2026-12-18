@@ -1,6 +1,7 @@
 // QuadWarp -- platform-independent UI model, implementation.
 #include "qw_ui_model.h"
 #include "qw_io.h"
+#include "qw_prefs.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
 
@@ -40,6 +41,10 @@ const char* const kRatioNames[] = {"Auto", "1:1", "4:3", "3:4", "16:9", "A4 port
 const int kRatioCount = 7;
 
 }  // namespace
+
+QwUi::QwUi() {
+    _ratioIdx = std::min(std::max(qwPrefGetInt("ratio", 0), 0), kRatioCount - 1);
+}
 
 // ---------------------------------------------------------------- basics
 
@@ -415,7 +420,13 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     if (!_path.empty()) {
         dir = fs::path(_path).parent_path();
     } else {
-        dir = fs::current_path();
+        // a pasted image has no folder: use the one last written to
+        const std::string last = qwPrefGet("lastdir", "");
+        std::error_code ec;
+        if (!last.empty() && fs::is_directory(pathFromUtf8(last), ec))
+            dir = pathFromUtf8(last);
+        else
+            dir = fs::current_path();
     }
     if (dir.empty()) dir = fs::current_path();
     std::string base = _outBase.empty() ? T("Result") : _outBase;
@@ -433,6 +444,8 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     std::string p = pathToUtf8(target);
     if (!saveImageFile(out, p.c_str())) { err = std::string(T("Cannot write file: ")) + p; return false; }
     savedPath = p;
+    qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
+    qwPrefFlush();
 
     char msg[1024];
     snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), p.c_str(), ow, oh);
@@ -464,6 +477,20 @@ void QwUi::mouseMove(float x, float y) {
         else if (_rLang.has(x, y)) hb = 8;
     }
     if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
+
+    // pointer over the canvas: feed the magnifier
+    if (_src.ok() && _rCanvas.has(x, y) && _drag != -3) {
+        QwPt before = _hoverImg;
+        float ix, iy;
+        screenToImg(x, y, ix, iy);
+        const bool inside = ix >= 0 && iy >= 0 && ix < _src.w && iy < _src.h;
+        _hoverValid = inside;
+        _hoverImg = QwPt{ix, iy};
+        if (_hoverValid && (std::fabs(ix - before.x) > 0.4f || std::fabs(iy - before.y) > 0.4f))
+            _dirty = true;
+    } else if (!_rCanvas.has(x, y)) {
+        if (_hoverValid) { _hoverValid = false; _dirty = true; }
+    }
 }
 
 void QwUi::mouseDown(float x, float y, bool right, bool) {
@@ -514,6 +541,15 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         else if (_rTheme.has(x, y)) _pressBtn = 9;
         return;
     }
+    if (loupeVisible()) {   // only its grip corner drags, so a corner underneath is still clickable
+        const QwRect lb = loupeRect();
+        if (x >= lb.x && y >= lb.y && x <= lb.x + 26 && y <= lb.y + 26) {
+            _drag = -3;
+            _dragX = x - lb.x;
+            _dragY = y - lb.y;
+            return;
+        }
+    }
     if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
         const int row = listRowAt(x, y);
         if (row >= 0) {
@@ -560,6 +596,16 @@ void QwUi::addPoint(float sx, float sy) {
 }
 
 void QwUi::mouseDrag(float x, float y) {
+    if (_drag == -3) {          // moving the magnifier
+        const float size = 150.f, margin = 14.f;
+        float defX = _rCanvas.x + _rCanvas.w - size - margin;
+        float defY = _rCanvas.y + _rCanvas.h - size - margin;
+        _loupeOffX = x - _dragX - defX;
+        _loupeOffY = y - _dragY - defY;
+        loupeRect();            // clamps and keeps the offsets inside the canvas
+        _dirty = true;
+        return;
+    }
     if (_drag == -2) {
         _panX += x - _dragX;
         _panY += y - _dragY;
@@ -588,6 +634,16 @@ void QwUi::mouseDrag(float x, float y) {
 }
 
 void QwUi::mouseUp(float x, float y) {
+    if (_drag == -3) {
+        const QwRect r = loupeRect();       // re-clamp, then remember the spot
+        const float size = 150.f, margin = 14.f;
+        _loupeOffX = r.x - (_rCanvas.x + _rCanvas.w - size - margin);
+        _loupeOffY = r.y - (_rCanvas.y + _rCanvas.h - size - margin);
+        saveLoupeSpot();
+        _drag = -1;
+        setStatus(T("Magnifier moved; it stays there"));
+        return;
+    }
     if (_pressBtn >= 0) {
         int b = -1;
         if (_rOpen.has(x, y)) b = 0;
@@ -620,6 +676,8 @@ void QwUi::mouseUp(float x, float y) {
                     break;
                 case 7:
                     _ratioIdx = (_ratioIdx + 1) % kRatioCount;
+                    qwPrefSetInt("ratio", _ratioIdx);
+                    qwPrefFlush();
                     layout();
                     if (_pts.size() == 4) pointsChanged();
                     _dirty = true;
@@ -658,6 +716,85 @@ int QwUi::listRowAt(float x, float y) const {
     if (y < top) return -1;
     const int row = (int)((y - top + _listScroll) / 26.f);
     return (row >= 0 && row < (int)_list.size()) ? row : -1;
+}
+
+// ---------------------------------------------------------------- magnifier
+
+bool QwUi::loupeVisible() const { return _src.ok(); }   // same as the macOS front end
+
+QwRect QwUi::loupeRect() {
+    const float size = 150.f;
+    if (!_loupePlaced) {          // first use in this session: read the remembered offset
+        _loupeOffX = (float)qwPrefGetInt("loupe.dx", 0);
+        _loupeOffY = (float)qwPrefGetInt("loupe.dy", 0);
+        _loupePlaced = true;
+    }
+    float x = _rCanvas.x + _rCanvas.w - size - 14 + _loupeOffX;
+    float y = _rCanvas.y + _rCanvas.h - size - 14 + _loupeOffY;
+    x = clampf(x, _rCanvas.x + 2, _rCanvas.x + _rCanvas.w - size - 2);
+    y = clampf(y, _rCanvas.y + 2, _rCanvas.y + _rCanvas.h - size - 2);
+    return QwRect{x, y, size, size};
+}
+
+void QwUi::saveLoupeSpot() {
+    qwPrefSetInt("loupe.dx", (int)std::lround(_loupeOffX));
+    qwPrefSetInt("loupe.dy", (int)std::lround(_loupeOffY));
+    qwPrefFlush();
+}
+
+// 18 x 18 image pixels blown up to 150 x 150, nearest neighbour: enough to put a corner
+// exactly on a line, which is the whole point of the magnifier.
+void QwUi::refreshLoupe(const QwPt& target) {
+    if (_loupeBuilt && std::fabs(target.x - _loupeAt.x) < 0.5f &&
+        std::fabs(target.y - _loupeAt.y) < 0.5f)
+        return;
+    _loupeAt = target;
+    _loupeBuilt = true;
+    const int span = 18, size = 150;
+    _loupe = Img(size, size, 3);
+    const int x0 = (int)std::lround(target.x) - span / 2;
+    const int y0 = (int)std::lround(target.y) - span / 2;
+    for (int y = 0; y < size; y++) {
+        const int sy = std::min(std::max(y0 + y * span / size, 0), _src.h - 1);
+        unsigned char* d = _loupe.row(y);
+        for (int x = 0; x < size; x++) {
+            const int sx = std::min(std::max(x0 + x * span / size, 0), _src.w - 1);
+            const unsigned char* sp = _src.at(sx, sy);
+            if (_src.c >= 3) {
+                d[x * 3 + 0] = sp[0];
+                d[x * 3 + 1] = sp[1];
+                d[x * 3 + 2] = sp[2];
+            } else {
+                d[x * 3 + 0] = d[x * 3 + 1] = d[x * 3 + 2] = sp[0];
+            }
+        }
+    }
+}
+
+void QwUi::drawLoupe(std::vector<QwCmd>& out) {
+    if (!loupeVisible()) return;
+    QwPt target = (_sel >= 0) ? _pts[_sel] : _hoverImg;
+    if (_sel < 0 && !_hoverValid) target = QwPt{_src.w * 0.5f, _src.h * 0.5f};
+    refreshLoupe(target);
+    const QwRect r = loupeRect();
+
+    QwCmd bg; bg.kind = QW_RECT; bg.x = r.x; bg.y = r.y; bg.w = r.w; bg.h = r.h;
+    bg.color = C().loupeBg; out.push_back(bg);
+    QwCmd img; img.kind = QW_IMAGE; img.img = &_loupe;
+    img.x = r.x; img.y = r.y; img.w = r.w; img.h = r.h; out.push_back(img);
+
+    QwCmd hx; hx.kind = QW_LINE; hx.x = r.x + r.w * 0.5f; hx.y = r.y;
+    hx.x2 = hx.x; hx.y2 = r.y + r.h; hx.color = C().crosshair; hx.r = 1; out.push_back(hx);
+    QwCmd hy; hy.kind = QW_LINE; hy.x = r.x; hy.y = r.y + r.h * 0.5f;
+    hy.x2 = r.x + r.w; hy.y2 = hy.y; hy.color = C().crosshair; hy.r = 1; out.push_back(hy);
+
+    QwCmd frame; frame.kind = QW_FRAME; frame.x = r.x + 0.5f; frame.y = r.y + 0.5f;
+    frame.w = r.w - 1; frame.h = r.h - 1; frame.color = C().ring; out.push_back(frame);
+
+    for (int i = 0; i < 3; i++) {      // grip dots: this box can be dragged
+        QwCmd dot; dot.kind = QW_DISC; dot.x = r.x + 8 + i * 5; dot.y = r.y + 8;
+        dot.r = 1.6f; dot.color = C().ring; out.push_back(dot);
+    }
 }
 
 void QwUi::drawSidebar(std::vector<QwCmd>& out) {
@@ -706,6 +843,15 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
 }
 
 void QwUi::wheel(float dy, float x, float y) {
+    if (loupeVisible()) {   // only its grip corner drags, so a corner underneath is still clickable
+        const QwRect lb = loupeRect();
+        if (x >= lb.x && y >= lb.y && x <= lb.x + 26 && y <= lb.y + 26) {
+            _drag = -3;
+            _dragX = x - lb.x;
+            _dragY = y - lb.y;
+            return;
+        }
+    }
     if (sidebarVisible() && _rList.has(x, y)) {
         const float viewH = std::max(26.f, _rList.h - 34.f - 8.f);
         const float maxScroll = std::max(0.f, (float)_list.size() * 26.f - viewH);
@@ -910,6 +1056,7 @@ void QwUi::build(std::vector<QwCmd>& out) {
     rect(0, (float)_h - kStatusH, (float)_w, 1, C().hair);
     text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, C().muted, 0);
 
+    drawLoupe(out);
     drawSidebar(out);
     if (_chOpen) chooserDraw(out);
 }

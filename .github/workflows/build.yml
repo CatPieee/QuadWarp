@@ -48,3 +48,29 @@ jobs:
           code=$?
           # 124 = 被 timeout 杀掉，说明界面正常起来了没崩
           test $code -eq 124 -o $code -eq 0
+
+      # 把编好的程序挂到 Actions 页面，不会编译的人也能直接下载试用
+      - name: Upload build (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuadWarp-macOS
+          path: build/QuadWarp.app
+
+      - name: Upload build (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuadWarp-linux-x86_64
+          path: |
+            build/QuadWarp
+            build/qwctl
+
+      - name: Upload build (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuadWarp-windows-x64
+          path: |
+            build/Release/QuadWarp.exe
+            build/Release/qwctl.exe

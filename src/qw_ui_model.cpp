@@ -1,0 +1,824 @@
+// QuadWarp —— 平台无关的界面模型实现
+#include "qw_ui_model.h"
+#include "qw_io.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+
+namespace {
+
+const uint32_t kBgApp     = 0xFFF2F2F4;
+const uint32_t kHair      = 0xFFD6D6DA;
+const uint32_t kBtnBg     = 0xFFFFFFFF;
+const uint32_t kBtnBorder = 0xFFC9C9CE;
+const uint32_t kBtnText   = 0xFF1D1D1F;
+const uint32_t kMuted     = 0xFF6E6E73;
+const uint32_t kPanelBg   = 0xFF232326;
+const uint32_t kPanelText = 0xFFDDDDDD;
+const uint32_t kPanelSub  = 0xFF8A8A8E;
+const uint32_t kAccent    = 0xFFFF7A00;
+const uint32_t kWhite     = 0xFFFFFFFF;
+
+const float kToolbarH = 46.f;
+const float kStatusH  = 28.f;
+
+double nowSec() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+
+// 0 自动 / 1 1:1 / 2 4:3 / 3 3:4 / 4 16:9 / 5 A4 竖 / 6 A4 横
+const float kRatios[] = {-1.f, 1.f, 4.f / 3.f, 3.f / 4.f, 16.f / 9.f, 210.f / 297.f, 297.f / 210.f};
+const char* const kRatioNames[] = {"自动", "1:1", "4:3", "3:4", "16:9", "A4 竖", "A4 横"};
+const int kRatioCount = 7;
+
+}  // namespace
+
+// ---------------------------------------------------------------- 基础
+
+void QwUi::setStatus(std::string s) {
+    _status = std::move(s);
+    _dirty = true;
+}
+
+float QwUi::textW(const char* s, float size) const {
+    if (_measure) return _measure(_mctx, s, size);
+    // 没有测量回调就粗估：ASCII 半角、其它按全角
+    float w = 0;
+    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
+        if (*p < 0x80) { w += size * 0.56f; p++; }
+        else { w += size * 1.0f; p += (*p >= 0xF0) ? 4 : (*p >= 0xE0) ? 3 : 2; }
+    }
+    return w;
+}
+
+void QwUi::resize(int w, int h) {
+    _w = std::max(720, w);
+    _h = std::max(480, h);
+    layout();
+    _dirty = true;
+}
+
+void QwUi::layout() {
+    float panelW = clampf(_w * 0.30f, 260.f, 380.f);
+    _rPanel  = {_w - panelW, kToolbarH, panelW, _h - kToolbarH - kStatusH};
+    _rCanvas = {0, kToolbarH, _w - panelW, _h - kToolbarH - kStatusH};
+
+    struct { QwRect* r; const char* label; } btns[] = {
+        {&_rOpen, "打开"}, {&_rPaste, "粘贴"}, {&_rNew, "新建"}, {&_rDetect, "识别"},
+        {&_rWarp, "变正"}, {&_rClear, "清空"}, {&_rFit, "适应"},
+    };
+    float x = 12, y = 9, hgt = 28;
+    for (auto& b : btns) {
+        float bw = std::max(46.f, textW(b.label, 12) + 26.f);
+        *b.r = {x, y, bw, hgt};
+        x += bw + 8;
+    }
+    char ratioLabel[32];
+    snprintf(ratioLabel, sizeof ratioLabel, "比例：%s", kRatioNames[_ratioIdx]);
+    float rw = textW(ratioLabel, 12) + 26.f;
+    _rRatio = {_w - 12 - rw, y, rw, hgt};
+}
+
+void QwUi::fitParams(float& scale, float& ox, float& oy) const {
+    if (!_src.ok()) { scale = 1; ox = 0; oy = 0; return; }
+    float s = std::min(_rCanvas.w / (float)_src.w, _rCanvas.h / (float)_src.h) * 0.96f;
+    s *= _zoom;
+    scale = s;
+    ox = _rCanvas.x + (_rCanvas.w - _src.w * s) * 0.5f + _panX;
+    oy = _rCanvas.y + (_rCanvas.h - _src.h * s) * 0.5f + _panY;
+}
+
+void QwUi::imgToScreen(float ix, float iy, float& sx, float& sy) const {
+    float s, ox, oy;
+    fitParams(s, ox, oy);
+    sx = ox + ix * s;
+    sy = oy + iy * s;
+}
+
+void QwUi::screenToImg(float sx, float sy, float& ix, float& iy) const {
+    float s, ox, oy;
+    fitParams(s, ox, oy);
+    if (s <= 0) { ix = iy = 0; return; }
+    ix = (sx - ox) / s;
+    iy = (sy - oy) / s;
+}
+
+int QwUi::hitPoint(float sx, float sy) const {
+    float s, ox, oy;
+    fitParams(s, ox, oy);
+    for (int i = 0; i < (int)_pts.size(); ++i) {
+        float px = ox + _pts[i].x * s, py = oy + _pts[i].y * s;
+        if (std::hypot(px - sx, py - sy) <= 11.f) return i;
+    }
+    return -1;
+}
+
+void QwUi::clampPoint(QwPt& p) const {
+    p.x = clampf(p.x, 0.f, (float)std::max(0, _src.w - 1));
+    p.y = clampf(p.y, 0.f, (float)std::max(0, _src.h - 1));
+}
+
+// ---------------------------------------------------------------- 数据
+
+bool QwUi::loadFile(const char* pathUtf8, std::string& err) {
+    Img img = loadImageFile(pathUtf8);
+    if (!img.ok()) { err = "读不了这张图（格式不支持或文件损坏）"; return false; }
+    std::filesystem::path p(pathUtf8);
+    std::string base = p.stem().string();
+    setImage(std::move(img), base.empty() ? "图片" : base, pathUtf8);
+    return true;
+}
+
+void QwUi::setImage(Img&& img, const std::string& outBase, const std::string& fromPath) {
+    _src = std::move(img);
+    _path = fromPath;
+    _outBase = outBase.empty() ? "校正结果" : outBase;
+    _pts.clear();
+    _sel = _drag = -1;
+    _zoom = 1.f;
+    _panX = _panY = 0;
+    _hasPrev = false;
+    _prev = Img();
+
+    if (_src.w > 1000) {
+        int nh = std::max(2, (int)std::lround(_src.h * (1000.0 / _src.w)));
+        _prevSrc = resizeArea(_src, 1000, nh);
+    } else {
+        _prevSrc = _src;
+    }
+
+    char msg[256];
+    snprintf(msg, sizeof msg, "已载入 %d×%d，正在识别四个角…", _src.w, _src.h);
+    setStatus(msg);
+    detect();
+    _dirty = true;
+}
+
+void QwUi::newTask() {
+    _src = Img();
+    _prevSrc = Img();
+    _prev = Img();
+    _pts.clear();
+    _path.clear();
+    _outBase.clear();
+    _sel = _drag = -1;
+    _zoom = 1.f;
+    _panX = _panY = 0;
+    _hasPrev = false;
+    setStatus("新任务：Ctrl+O 打开图片，Ctrl+V 粘贴剪贴板图片");
+}
+
+void QwUi::detect() {
+    if (!_src.ok()) { setStatus("先弄一张图进来再识别"); return; }
+    float q[8], score = 0;
+    if (!detectQuad(_src, q, score, 1000)) {
+        _pts.clear();
+        setStatus("没找到足够可信的四边形（可能是一堆散的物体），请手动点四个角");
+        _dirty = true;
+        return;
+    }
+    _pts.clear();
+    for (int i = 0; i < 4; ++i) {
+        QwPt p{q[i * 2], q[i * 2 + 1]};
+        clampPoint(p);
+        _pts.push_back(p);
+    }
+    _sel = -1;
+    char msg[256];
+    if (score >= 0.70f)
+        snprintf(msg, sizeof msg, "自动识别完成（把握 %.0f%%）；不准就拖动点位微调", score * 100);
+    else
+        snprintf(msg, sizeof msg, "自动识别把握不大（%.0f%%），请核对后微调这四个点", score * 100);
+    setStatus(msg);
+    pointsChanged();
+}
+
+bool QwUi::quad(float q[8]) const {
+    if (_pts.size() != 4) return false;
+    for (int i = 0; i < 4; ++i) { q[i * 2] = _pts[i].x; q[i * 2 + 1] = _pts[i].y; }
+    return true;
+}
+
+void QwUi::outSize(int& ow, int& oh) const {
+    float q[8], o[8];
+    if (!quad(q)) { ow = oh = 0; return; }
+    orderPoints(q, o);
+    int w = 1000, h = 1000;
+    autoSize(o, w, h);
+    if (_ratioIdx > 0) {
+        float r = kRatios[_ratioIdx];
+        h = std::max(2, (int)std::lround(w / r));
+    }
+    ow = std::max(2, w);
+    oh = std::max(2, h);
+}
+
+void QwUi::pointsChanged() {
+    _sel = -1;
+    if (_pts.size() == 4) {
+        int ow, oh;
+        outSize(ow, oh);
+        char msg[256];
+        snprintf(msg, sizeof msg, "四点已就位，输出 %d × %d，按回车或点「变正」", ow, oh);
+        setStatus(msg);
+    } else {
+        char msg[128];
+        snprintf(msg, sizeof msg, "已点 %d/4 个角，顺序随意", (int)_pts.size());
+        setStatus(msg);
+    }
+    schedulePreview();
+}
+
+// ---------------------------------------------------------------- 预览
+
+void QwUi::schedulePreview() {
+    _previewDirty = true;
+    _previewAt = nowSec() + 0.08;
+    _dirty = true;
+}
+
+void QwUi::refreshPreview() {
+    _previewDirty = false;
+    if (!_previewOn || _pts.size() != 4 || !_prevSrc.ok()) {
+        _hasPrev = false;
+        _dirty = true;
+        return;
+    }
+    int ow, oh;
+    outSize(ow, oh);
+    if (ow <= 0 || oh <= 0) { _hasPrev = false; return; }
+
+    float availW = _rPanel.w - 28.f;
+    float availH = _rPanel.h - 90.f;
+    float s = std::min(1.f, std::min(availW / ow, availH / oh));
+
+    float q[8], o[8];
+    quad(q);
+    orderPoints(q, o);
+    float k = _prevSrc.w / (float)_src.w;   // 缩略图坐标 = 原图坐标 * k
+    float qs[8];
+    for (int i = 0; i < 8; ++i) qs[i] = o[i] * k;
+
+    Img out = warpByQuad(_prevSrc, qs, std::max(2, (int)std::lround(ow * s)),
+                         std::max(2, (int)std::lround(oh * s)));
+    if (!out.ok()) { _hasPrev = false; return; }
+    _prev = std::move(out);
+    _hasPrev = true;
+    _dirty = true;
+}
+
+void QwUi::tick() {
+    if (_previewDirty && nowSec() >= _previewAt) refreshPreview();
+}
+
+// ---------------------------------------------------------------- 导出
+
+bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
+    if (!_src.ok()) { err = "还没有图片"; return false; }
+    if (_pts.size() != 4) { err = "先在四个角上点四下"; return false; }
+    int ow, oh;
+    outSize(ow, oh);
+    float q[8], o[8];
+    quad(q);
+    orderPoints(q, o);
+
+    Img out = warpByQuad(_src, o, ow, oh);
+    if (!out.ok()) { err = "变换失败"; return false; }
+
+    namespace fs = std::filesystem;
+    fs::path dir;
+    if (!_path.empty()) {
+        dir = fs::path(_path).parent_path();
+    } else {
+        dir = fs::current_path();
+    }
+    if (dir.empty()) dir = fs::current_path();
+    std::string base = _outBase.empty() ? "校正结果" : _outBase;
+
+    fs::path target;
+    for (int i = 1; i < 1000; ++i) {
+        std::string name = base + "_校正" + (i == 1 ? "" : std::to_string(i)) + ".png";
+        target = dir / name;
+        if (!fs::exists(target)) break;
+    }
+
+    std::string p = target.string();
+    if (!saveImageFile(out, p.c_str(), false)) { err = "写文件失败：" + p; return false; }
+    savedPath = p;
+
+    char msg[1024];
+    snprintf(msg, sizeof msg, "已保存 %s（%d × %d）", p.c_str(), ow, oh);
+    setStatus(msg);
+    _dirty = true;
+    return true;
+}
+
+// ---------------------------------------------------------------- 事件
+
+int QwUi::takeRequest() {
+    int r = _req;
+    _req = QW_REQ_NONE;
+    return r;
+}
+
+void QwUi::mouseMove(float x, float y) {
+    int hb = -1;
+    if (y < kToolbarH) {
+        if (_rOpen.has(x, y)) hb = 0;
+        else if (_rPaste.has(x, y)) hb = 1;
+        else if (_rNew.has(x, y)) hb = 2;
+        else if (_rDetect.has(x, y)) hb = 3;
+        else if (_rWarp.has(x, y)) hb = 4;
+        else if (_rClear.has(x, y)) hb = 5;
+        else if (_rFit.has(x, y)) hb = 6;
+        else if (_rRatio.has(x, y)) hb = 7;
+    }
+    if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
+}
+
+void QwUi::mouseDown(float x, float y, bool right, bool) {
+    if (_suppressClick) {           // 窗口刚被激活的这一下只当激活，不落点
+        _suppressClick = false;
+        _drag = -1;
+        return;
+    }
+    if (_chOpen) {
+        if (_chUp.has(x, y)) {
+            namespace fs = std::filesystem;
+            fs::path p(_chDir);
+            std::string up = p.parent_path().string();
+            if (!up.empty()) { _chDir = up; _chSel = -1; chooserRefresh(); }
+            return;
+        }
+        if (_chCancel.has(x, y)) { chooserClose(); return; }
+        if (_chOpenBtn.has(x, y)) { chooserAccept(); return; }
+        if (_chList.has(x, y)) {
+            int idx = (int)((y - _chList.y + _chScroll) / 26.f);
+            if (idx >= 0 && idx < (int)_chName.size()) {
+                std::string full = _chDir + "/" + _chName[idx];
+                if (_chDirFlag[idx]) {
+                    _chDir = full;
+                    _chSel = -1;
+                    _chScroll = 0;
+                    chooserRefresh();
+                } else {
+                    _chSel = idx;
+                }
+                _dirty = true;
+            }
+        }
+        return;
+    }
+    if (!right && y < kToolbarH) {
+        _pressBtn = -1;
+        if (_rOpen.has(x, y)) _pressBtn = 0;
+        else if (_rPaste.has(x, y)) _pressBtn = 1;
+        else if (_rNew.has(x, y)) _pressBtn = 2;
+        else if (_rDetect.has(x, y)) _pressBtn = 3;
+        else if (_rWarp.has(x, y)) _pressBtn = 4;
+        else if (_rClear.has(x, y)) _pressBtn = 5;
+        else if (_rFit.has(x, y)) _pressBtn = 6;
+        else if (_rRatio.has(x, y)) _pressBtn = 7;
+        return;
+    }
+    if (!_src.ok()) return;
+
+    if (right || (x >= 0 && y >= kToolbarH && !_rCanvas.has(x, y))) {
+        if (!_rCanvas.has(x, y)) return;
+        _drag = -2;
+        _dragX = x;
+        _dragY = y;
+        return;
+    }
+    int idx = hitPoint(x, y);
+    if (idx >= 0) {
+        _sel = idx;
+        _drag = idx;
+        _dragX = x;
+        _dragY = y;
+        return;
+    }
+    if (_pts.size() < 4) {
+        addPoint(x, y);
+        _sel = (int)_pts.size() - 1;
+        _drag = _sel;
+        _dragX = x;
+        _dragY = y;
+    } else {
+        setStatus("四个点已就位：拖动可微调，Delete 删掉选中点，R 全部重来");
+    }
+    _dirty = true;
+}
+
+void QwUi::addPoint(float sx, float sy) {
+    QwPt p;
+    screenToImg(sx, sy, p.x, p.y);
+    clampPoint(p);
+    _pts.push_back(p);
+    pointsChanged();
+}
+
+void QwUi::mouseDrag(float x, float y) {
+    if (_drag == -2) {
+        _panX += x - _dragX;
+        _panY += y - _dragY;
+        _dragX = x;
+        _dragY = y;
+        _dirty = true;
+        return;
+    }
+    if (_drag >= 0 && _drag < (int)_pts.size()) {
+        QwPt p;
+        screenToImg(x, y, p.x, p.y);
+        clampPoint(p);
+        _pts[_drag] = p;
+        _dragX = x;
+        _dragY = y;
+        if (_pts.size() == 4) {
+            int ow, oh;
+            outSize(ow, oh);
+            char msg[256];
+            snprintf(msg, sizeof msg, "四点已就位，输出 %d × %d，按回车或点「变正」", ow, oh);
+            setStatus(msg);
+            schedulePreview();
+        }
+        _dirty = true;
+    }
+}
+
+void QwUi::mouseUp(float x, float y) {
+    if (_pressBtn >= 0) {
+        int b = -1;
+        if (_rOpen.has(x, y)) b = 0;
+        else if (_rPaste.has(x, y)) b = 1;
+        else if (_rNew.has(x, y)) b = 2;
+        else if (_rDetect.has(x, y)) b = 3;
+        else if (_rWarp.has(x, y)) b = 4;
+        else if (_rClear.has(x, y)) b = 5;
+        else if (_rFit.has(x, y)) b = 6;
+        else if (_rRatio.has(x, y)) b = 7;
+        if (b == _pressBtn) {
+            switch (b) {
+                case 0: _req = QW_REQ_OPEN; break;
+                case 1: _req = QW_REQ_PASTE; break;
+                case 2: newTask(); break;
+                case 3: detect(); break;
+                case 4: {
+                    std::string p, e;
+                    if (!applyWarp(p, e)) setStatus(e);
+                    break;
+                }
+                case 5: _pts.clear(); pointsChanged(); break;
+                case 6:
+                    _zoom = 1.f;
+                    _panX = _panY = 0;
+                    setStatus("已适应窗口");
+                    _dirty = true;
+                    break;
+                case 7:
+                    _ratioIdx = (_ratioIdx + 1) % kRatioCount;
+                    layout();
+                    if (_pts.size() == 4) pointsChanged();
+                    _dirty = true;
+                    break;
+                default: break;
+            }
+        }
+        _pressBtn = -1;
+        return;
+    }
+    _drag = -1;
+    _dirty = true;
+}
+
+void QwUi::wheel(float dy, float x, float y) {
+    if (_chOpen) {
+        _chScroll = clampf(_chScroll - dy * 26.f, 0.f,
+                           std::max(0.f, (float)_chName.size() * 26.f - _chList.h));
+        _dirty = true;
+        return;
+    }
+    if (!_src.ok() || !_rCanvas.has(x, y)) return;
+    float s0, ox0, oy0;
+    fitParams(s0, ox0, oy0);
+    if (s0 <= 0) return;
+    float ix = (x - ox0) / s0, iy = (y - oy0) / s0;
+    float z = _zoom * std::pow(1.12f, dy);
+    _zoom = clampf(z, 0.15f, 12.f);
+    float s1, ox1, oy1;
+    fitParams(s1, ox1, oy1);
+    _panX += (x - ix * s1) - ox1;
+    _panY += (y - iy * s1) - oy1;
+    char msg[64];
+    snprintf(msg, sizeof msg, "缩放 %.0f%%", _zoom * 100);
+    setStatus(msg);
+    _dirty = true;
+}
+
+void QwUi::key(int code, bool) {
+    if (_chOpen) {
+        if (code == QW_KEY_ESC) chooserClose();
+        else if (code == QW_KEY_ENTER) chooserAccept();
+        return;
+    }
+    std::string p, e;
+    switch (code) {
+        case QW_KEY_ENTER:
+            if (!applyWarp(p, e)) setStatus(e);
+            break;
+        case QW_KEY_BACKSPACE:
+        case QW_KEY_DELETE:
+            if (_sel >= 0 && _sel < (int)_pts.size()) {
+                _pts.erase(_pts.begin() + _sel);
+                _sel = -1;
+                pointsChanged();
+            }
+            break;
+        case QW_KEY_R: _pts.clear(); pointsChanged(); break;
+        case QW_KEY_F:
+            _zoom = 1.f;
+            _panX = _panY = 0;
+            setStatus("已适应窗口");
+            _dirty = true;
+            break;
+        case QW_KEY_N: newTask(); break;
+        case QW_KEY_O: _req = QW_REQ_OPEN; break;
+        case QW_KEY_V: _req = QW_REQ_PASTE; break;
+        case QW_KEY_I: detect(); break;
+        default: break;
+    }
+}
+
+// ---------------------------------------------------------------- 绘制
+
+void QwUi::build(std::vector<QwCmd>& out) {
+    layout();
+    out.clear();
+
+    auto rect = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd c2; c2.kind = QW_RECT; c2.x = x; c2.y = y; c2.w = w; c2.h = h; c2.color = c;
+        out.push_back(c2);
+    };
+    auto frame = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd c2; c2.kind = QW_FRAME; c2.x = x; c2.y = y; c2.w = w; c2.h = h; c2.color = c; c2.r = 1;
+        out.push_back(c2);
+    };
+    auto text = [&](float x, float y, const char* s, float size, uint32_t c, int align) {
+        QwCmd c2; c2.kind = QW_TEXT; c2.x = x; c2.y = y; c2.size = size; c2.color = c;
+        c2.text = s; c2.align = align; out.push_back(c2);
+    };
+
+    rect(0, 0, (float)_w, (float)_h, kBgApp);
+    rect(0, 0, _rCanvas.w, kToolbarH, kBgApp);
+    rect(0, kToolbarH - 1, (float)_w, 1, kHair);
+
+    // 画布
+    rect(_rCanvas.x, _rCanvas.y, _rCanvas.w, _rCanvas.h, kPanelBg);
+    if (_src.ok()) {
+        float s, ox, oy;
+        fitParams(s, ox, oy);
+        QwCmd c2;
+        c2.kind = QW_IMAGE;
+        c2.img = &_src;
+        c2.x = ox;
+        c2.y = oy;
+        c2.w = _src.w * s;
+        c2.h = _src.h * s;
+        out.push_back(c2);
+
+        // 四边形边线
+        for (size_t i = 0; i + 1 < _pts.size(); ++i) {
+            float x1, y1, x2, y2;
+            imgToScreen(_pts[i].x, _pts[i].y, x1, y1);
+            imgToScreen(_pts[i + 1].x, _pts[i + 1].y, x2, y2);
+            QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
+            ln.color = kAccent; ln.r = 1.6f; out.push_back(ln);
+        }
+        if (_pts.size() == 4) {
+            float x1, y1, x2, y2;
+            imgToScreen(_pts[3].x, _pts[3].y, x1, y1);
+            imgToScreen(_pts[0].x, _pts[0].y, x2, y2);
+            QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
+            ln.color = kAccent; ln.r = 1.6f; out.push_back(ln);
+        }
+
+        // 控制点
+        for (size_t i = 0; i < _pts.size(); ++i) {
+            float sx, sy;
+            imgToScreen(_pts[i].x, _pts[i].y, sx, sy);
+            bool sel = ((int)i == _sel);
+            QwCmd ring; ring.kind = QW_RING; ring.x = sx; ring.y = sy;
+            ring.r = sel ? 10.f : 9.f; ring.x2 = 2.5f; ring.color = kWhite;
+            out.push_back(ring);
+            QwCmd disc; disc.kind = QW_DISC; disc.x = sx; disc.y = sy;
+            disc.r = sel ? 6.5f : 5.f; disc.color = kAccent;
+            out.push_back(disc);
+        }
+    } else {
+        float cx = _rCanvas.x + _rCanvas.w * 0.5f, cy = _rCanvas.y + _rCanvas.h * 0.5f;
+        text(cx, cy - 30, "点左上角「打开」（Ctrl+O）选一张图片", 15, 0xFF9A9A9E, 1);
+        text(cx, cy, "也可以把图片路径作为启动参数传进来", 13, 0xFF6E6E73, 1);
+    }
+
+    // 右侧预览面板
+    float px = _rPanel.x, py = _rPanel.y;
+    rect(px, py, _rPanel.w, _rPanel.h, kPanelBg);
+    rect(px - 1, py, 1, _rPanel.h, 0xFF141416);
+    text(px + 14, py + 10, "预览", 12, kPanelText, 0);
+
+    if (_hasPrev && _prev.ok()) {
+        float availW = _rPanel.w - 28.f, availH = _rPanel.h - 90.f;
+        float s = std::min(availW / _prev.w, availH / _prev.h);
+        s = std::min(s, 3.f);
+        QwCmd c2;
+        c2.kind = QW_IMAGE;
+        c2.img = &_prev;
+        c2.w = _prev.w * s;
+        c2.h = _prev.h * s;
+        c2.x = px + (_rPanel.w - c2.w) * 0.5f;
+        c2.y = py + 34 + (availH - c2.h) * 0.5f;
+        out.push_back(c2);
+    } else {
+        float cx = px + _rPanel.w * 0.5f, cy = py + _rPanel.h * 0.5f;
+        text(cx, cy - 8, _src.ok() ? "四个角点齐了就出预览" : "还没有图片", 12, kPanelSub, 1);
+    }
+    if (_pts.size() == 4) {
+        int ow, oh;
+        outSize(ow, oh);
+        char info[128];
+        snprintf(info, sizeof info, "输出 %d × %d", ow, oh);
+        text(px + _rPanel.w * 0.5f, _rPanel.y + _rPanel.h - 26, info, 11, kPanelSub, 1);
+    }
+
+    // 工具条按钮
+    struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
+        {_rOpen, "打开", 0, false}, {_rPaste, "粘贴", 1, false}, {_rNew, "新建", 2, false},
+        {_rDetect, "识别", 3, false}, {_rWarp, "变正", 4, _pts.size() != 4},
+        {_rClear, "清空", 5, _pts.empty()}, {_rFit, "适应", 6, !_src.ok()},
+    };
+    char ratioLabel[48];
+    snprintf(ratioLabel, sizeof ratioLabel, "比例：%s", kRatioNames[_ratioIdx]);
+
+    for (auto& b : bs) {
+        uint32_t bg = (_hoverBtn == b.id && !b.disabled) ? 0xFFE8E8EC : kBtnBg;
+        rect(b.r.x, b.r.y, b.r.w, b.r.h, bg);
+        frame(b.r.x, b.r.y, b.r.w, b.r.h, kBtnBorder);
+        text(b.r.x + b.r.w * 0.5f, b.r.y + (b.r.h - 12) * 0.5f, b.label, 12,
+             b.disabled ? 0xFFB0B0B6 : kBtnText, 1);
+    }
+    rect(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h,
+         _hoverBtn == 7 ? 0xFFE8E8EC : kBtnBg);
+    frame(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h, kBtnBorder);
+    text(_rRatio.x + _rRatio.w * 0.5f, _rRatio.y + (_rRatio.h - 12) * 0.5f, ratioLabel, 12,
+         kBtnText, 1);
+
+    // 状态栏
+    rect(0, (float)_h - kStatusH, (float)_w, kStatusH, kBgApp);
+    rect(0, (float)_h - kStatusH, (float)_w, 1, kHair);
+    text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, kMuted, 0);
+
+    if (_chOpen) chooserDraw(out);
+}
+
+// ---------------------------------------------------------------- 内置文件选择器
+
+static bool isImageName(const std::string& n) {
+    size_t dot = n.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string e = n.substr(dot + 1);
+    for (auto& c : e) c = (char)::tolower((unsigned char)c);
+    static const char* exts[] = {"png", "jpg", "jpeg", "bmp", "tga", "gif",
+                                 "tif", "tiff", "webp", "heic", "heif"};
+    for (const char* x : exts) if (e == x) return true;
+    return false;
+}
+
+void QwUi::chooserOpen() {
+    namespace fs = std::filesystem;
+    if (_chDir.empty()) {
+        std::error_code ec;
+        fs::path p = _path.empty() ? fs::current_path(ec) : fs::path(_path).parent_path();
+        _chDir = p.empty() ? "." : p.string();
+    }
+    _chOpen = true;
+    _chSel = -1;
+    _chScroll = 0;
+    chooserRefresh();
+}
+
+void QwUi::chooserClose() {
+    _chOpen = false;
+    _dirty = true;
+}
+
+void QwUi::chooserRefresh() {
+    namespace fs = std::filesystem;
+    _chName.clear();
+    _chDirFlag.clear();
+    std::error_code ec;
+    if (!fs::is_directory(_chDir, ec)) {
+        // 目录没了就退回上一级或当前目录
+        fs::path p(_chDir);
+        _chDir = p.parent_path().empty() ? "." : p.parent_path().string();
+    }
+    std::vector<std::pair<std::string, bool>> items;
+    fs::directory_iterator it(_chDir, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::string name = it->path().filename().string();
+        if (name.empty() || name[0] == '.') continue;
+        bool isDir = it->is_directory(ec);
+        if (!isDir && !isImageName(name)) continue;
+        items.emplace_back(name, isDir);
+        if (items.size() > 400) break;
+    }
+    std::sort(items.begin(), items.end(), [](const std::pair<std::string, bool>& a,
+                                             const std::pair<std::string, bool>& b) {
+        if (a.second != b.second) return a.second;
+        return a.first < b.first;
+    });
+    for (auto& it2 : items) {
+        _chName.push_back(it2.first);
+        _chDirFlag.push_back(it2.second);
+    }
+    _chScroll = 0;
+    _dirty = true;
+}
+
+void QwUi::chooserAccept() {
+    if (_chSel < 0 || _chSel >= (int)_chName.size() || _chDirFlag[_chSel]) return;
+    std::string full = _chDir + "/" + _chName[_chSel];
+    std::error_code ec;
+    if (!std::filesystem::exists(full, ec)) {
+        note("这个文件已经不在了，列表已刷新");
+        chooserRefresh();
+        return;
+    }
+    std::string err;
+    if (!loadFile(full.c_str(), err)) { note(err); return; }
+    _chOpen = false;
+}
+
+void QwUi::chooserDraw(std::vector<QwCmd>& out) {
+    auto rect = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd q; q.kind = QW_RECT; q.x = x; q.y = y; q.w = w; q.h = h; q.color = c;
+        out.push_back(q);
+    };
+    auto frame = [&](float x, float y, float w, float h, uint32_t c) {
+        QwCmd q; q.kind = QW_FRAME; q.x = x; q.y = y; q.w = w; q.h = h; q.color = c; q.r = 1;
+        out.push_back(q);
+    };
+    auto text = [&](float x, float y, const char* s, float size, uint32_t c, int align) {
+        QwCmd q; q.kind = QW_TEXT; q.x = x; q.y = y; q.size = size; q.color = c;
+        q.text = s; q.align = align; out.push_back(q);
+    };
+
+    // 半透明遮罩（后端按 alpha 混合）
+    rect(0, 0, (float)_w, (float)_h, 0xB0000000);
+
+    float pw = clampf(_w * 0.62f, 460.f, 780.f);
+    float ph = clampf(_h * 0.66f, 320.f, 620.f);
+    _chPanel = {(_w - pw) * 0.5f, (_h - ph) * 0.5f, pw, ph};
+    rect(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, 0xFF2A2A2E);
+    frame(_chPanel.x, _chPanel.y, _chPanel.w, _chPanel.h, 0xFF3E3E44);
+
+    text(_chPanel.x + 16, _chPanel.y + 12, "打开图片", 13, 0xFFFFFFFF, 0);
+    text(_chPanel.x + 16, _chPanel.y + 32, _chDir.c_str(), 11, 0xFF9A9A9E, 0);
+
+    float btnH = 26, py = _chPanel.y + _chPanel.h - 12 - btnH;
+    _chUp = {_chPanel.x + 16, py, 12 + textW("上一级", 12) + 14, btnH};
+    float openW = 12 + textW("打开", 12) + 14;
+    float cancelW = 12 + textW("取消", 12) + 14;
+    _chOpenBtn = {_chPanel.x + _chPanel.w - 16 - openW - 8 - cancelW, py, openW, btnH};
+    _chCancel = {_chPanel.x + _chPanel.w - 16 - cancelW, py, cancelW, btnH};
+
+    _chList = {_chPanel.x + 12, _chPanel.y + 54, _chPanel.w - 24, py - 10 - (_chPanel.y + 54)};
+    rect(_chList.x, _chList.y, _chList.w, _chList.h, 0xFF1E1E21);
+
+    int rows = (int)(_chList.h / 26.f);
+    int first = (int)(_chScroll / 26.f);
+    for (int i = first; i < (int)_chName.size() && i < first + rows + 1; ++i) {
+        float y = _chList.y + i * 26.f - _chScroll;
+        if (y + 26 < _chList.y || y > _chList.y + _chList.h) continue;
+        if (i == _chSel) rect(_chList.x, y, _chList.w, 26, 0xFF3A3A40);
+        std::string label = _chDirFlag[i] ? ("[ ] " + _chName[i]) : _chName[i];
+        text(_chList.x + 10, y + 6, label.c_str(), 12,
+             _chDirFlag[i] ? 0xFFB9D8FF : 0xFFE6E6EA, 0);
+    }
+    if (_chName.empty())
+        text(_chList.x + _chList.w * 0.5f, _chList.y + _chList.h * 0.5f - 8,
+             "这个目录里没有图片", 12, 0xFF7A7A80, 1);
+
+    text(_chUp.x + _chUp.w * 0.5f, _chUp.y + 5, "上一级", 12, 0xFFE6E6EA, 1);
+    frame(_chUp.x, _chUp.y, _chUp.w, _chUp.h, 0xFF4A4A52);
+    text(_chOpenBtn.x + _chOpenBtn.w * 0.5f, _chOpenBtn.y + 5, "打开", 12, 0xFFFFFFFF, 1);
+    rect(_chOpenBtn.x, _chOpenBtn.y, _chOpenBtn.w, _chOpenBtn.h, 0xFFFF7A00);
+    text(_chCancel.x + _chCancel.w * 0.5f, _chCancel.y + 5, "取消", 12, 0xFFE6E6EA, 1);
+    frame(_chCancel.x, _chCancel.y, _chCancel.w, _chCancel.h, 0xFF4A4A52);
+}

@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install GUI dependencies
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libfreetype-dev libfontconfig-dev
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -43,9 +46,9 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          cp build/qwctl dist/
+          cp build/qwctl build/QuadWarp dist/
           cp docs/platforms.md dist/README-platforms.md
-          cd dist && tar czf quadwarp-linux-x86_64.tar.gz qwctl README-platforms.md
+          cd dist && tar czf quadwarp-linux-x86_64.tar.gz QuadWarp qwctl README-platforms.md
 
       - name: Upload tarball
         uses: softprops/action-gh-release@v2
@@ -72,8 +75,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build\Release\qwctl.exe dist\
+          Copy-Item build\Release\QuadWarp.exe dist\
           Copy-Item docs\platforms.md dist\README-platforms.md
-          Compress-Archive -Path dist\qwctl.exe, dist\README-platforms.md -DestinationPath dist\quadwarp-windows-x64.zip
+          Compress-Archive -Path dist\QuadWarp.exe, dist\qwctl.exe, dist\README-platforms.md -DestinationPath dist\quadwarp-windows-x64.zip
 
       - name: Upload zip
         uses: softprops/action-gh-release@v2

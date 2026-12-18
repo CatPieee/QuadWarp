@@ -54,16 +54,28 @@ macOS 版是 ad-hoc 签名（没有付费的苹果开发者账号），所以第
 | 智能识别（2600×2000） | 约 0.3 秒 |
 | 第三方依赖 | **无** |
 
-不打包 Python、不用 Qt、不用 OpenCV，只调 macOS 自带的 Cocoa / ImageIO / CoreGraphics。同一套功能如果走 PyQt + OpenCV 打包，体积是 144 MB。
+不打包 Python、不用 Qt、不用 OpenCV。macOS 调 Cocoa / ImageIO / CoreGraphics，Windows 调 Win32 + GDI，Linux 调 X11 + FreeType。同一套功能如果走 PyQt + OpenCV 打包，体积是 144 MB。
 
 ## 平台支持
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| 图形界面（点四个角） | ✅ | — | — |
+| 图形界面（点四个角） | ✅ AppKit | ✅ Win32 + GDI | ✅ X11 + FreeType |
 | 命令行 `qwctl` | ✅ | ✅ | ✅ |
 
-界面是直接调 AppKit 写的，只有 macOS 有。算法是纯 C++17、零系统依赖，`qwctl` 把它搬到命令行，三个平台的识别和变换行为一致：
+三个平台各自用系统本来就有的界面 API，**没有一个打包第三方的 UI 框架**：
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| 界面库 | AppKit | Win32 + GDI | X11 + FreeType + fontconfig |
+| 需要额外下载的运行时 | 无 | 无 | 无（桌面系统自带那三个库） |
+| 体积 | 约 1 MB | 约 1 MB | 约 0.9 MB |
+
+布局、命中判定、拖点、预览防抖、导出命名这些逻辑只有一份，在 `src/qw_ui_model.cpp` 里，与平台无关；每个前端只有约 500 行，活是「把这些绘制指令画出来、把这些事件转发进去」。这层共享逻辑有自己的回归测试 `qw_ui_test`，CI 三平台都跑，所以三个窗口的行为是一致的。
+
+打开图片：把文件拖进窗口，或者启动时把路径作为参数；Windows 上还能 `Ctrl+V` 直接粘截图，Linux 上按 `Ctrl+O` 走内置文件浏览器。
+
+命令行 `qwctl` 用的是同一套算法，三个平台识别和变换结果一致：
 
 ```bash
 qwctl auto scan.jpg --ratio a4p        # 自动识别后校正
@@ -74,7 +86,7 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 ## 用法
 
-1. 打开图片：`⌘O`、把文件拖进窗口，或 `⌘V` 粘贴剪贴板里的图
+1. 打开图片：`⌘O`（Windows/Linux 是 `Ctrl+O`）、把文件拖进窗口，或 `Ctrl+V` 粘贴剪贴板里的图
 2. 在四个角上点四下，顺序随便（程序自己判断谁在左上）
 3. `回车` 变正，弹出结果窗口，保存为 `原图名_校正.png`
 
@@ -84,15 +96,31 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 ## 编译
 
-需要 macOS 11+ 与 Xcode 命令行工具（`clang++`），不需要安装任何第三方库。
-
-用 CMake（推荐）：
+**macOS**：需要 macOS 11+ 与 Xcode 命令行工具，不需要任何第三方库。
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
 open build/QuadWarp.app
 ```
+
+**Windows**：需要 Visual Studio 2019/2022（勾选「使用 C++ 的桌面开发」）与 CMake，不需要 vcpkg。
+
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+build\Release\QuadWarp.exe
+```
+
+**Linux**：需要编译器、CMake 和三个系统库。
+
+```bash
+sudo apt install build-essential cmake libx11-dev libfreetype-dev libfontconfig-dev   # Debian/Ubuntu
+cmake -S . -B build && cmake --build build -j
+./build/QuadWarp
+```
+
+缺那几个库时 CMake 会跳过图形界面，仍然照常构建 `qwctl`。
 
 产物是 `build/QuadWarp.app`（通用二进制 arm64 + x86_64，自动 ad-hoc 签名，双击即用）。
 算法回归测试：
@@ -110,15 +138,20 @@ bash scripts/build.sh
 ## 目录结构
 
 ```
-CMakeLists.txt             构建脚本：macOS App、跨平台命令行、测试
+CMakeLists.txt             构建脚本：三个平台的界面、命令行、测试
 include/qw_core.h          算法接口
 include/qw_io.h            图像读写接口
 src/qw_core.cpp            算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
 src/qw_io.mm               macOS 图像读写：ImageIO（HEIC/TIFF/WebP，EXIF 转正）、PNG/JPEG
 src/qw_io_portable.cpp     Windows/Linux 图像读写：自带 stb 头文件，处理 JPEG 的 EXIF 方向
-src/qw_ui.mm               AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
+src/qw_ui_model.cpp        与平台无关的界面逻辑：布局、命中、拖点、预览、导出命名
+include/qw_ui_model.h      它的接口 + 后端要执行的绘制指令
+src/qw_ui.mm               macOS 前端：AppKit
+src/ui_win32.cpp           Windows 前端：Win32 + GDI
+src/ui_linux.cpp           Linux 前端：X11 + FreeType
 tools/qwctl.cpp            跨平台命令行入口
 tests/qw_test.cpp          算法回归测试（跨平台）
+tests/qw_ui_test.cpp       共享界面逻辑回归测试：载入、点四下、导出
 third_party/stb/           stb_image + stb_image_write，公有领域
 resources/AppIcon.icns     图标
 resources/Info.plist.in    App 的 Info.plist 模板

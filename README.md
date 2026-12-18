@@ -62,10 +62,22 @@ The UI and in-code comments are in Chinese; the app is called 四点校正 ("fou
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| GUI app (click four corners) | ✅ | — | — |
+| GUI app (click four corners) | ✅ AppKit | ✅ Win32 + GDI | ✅ X11 + FreeType |
 | `qwctl` command line | ✅ | ✅ | ✅ |
 
-The window is written straight against AppKit, so it is macOS-only. The algorithm is plain C++17 with no system dependencies, and `qwctl` runs it from the terminal on all three platforms — same detection, same warp, same 4× supersampling:
+Each platform gets its own window code, written directly against what the system already ships — no Qt, no Electron, no bundled runtime anywhere:
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Window toolkit | AppKit | Win32 + GDI | X11 + FreeType + fontconfig |
+| Extra runtime downloaded | none | none | none (`libX11`, `libfreetype`, `libfontconfig` ship with every desktop) |
+| App size | ~1 MB | ~1 MB | ~0.9 MB |
+
+The layout, hit-testing, drag behaviour, preview scheduling and export naming live in one shared, platform-free file (`src/qw_ui_model.cpp`); each front end is only ~500 lines of "draw these commands, forward these events". The shared layer has its own regression test (`qw_ui_test`) that runs on all three platforms in CI, so the three windows behave the same.
+
+Drag and drop a file onto the window, or start the app with a path, to open an image. On Windows you can also `Ctrl+V` a screenshot straight from the clipboard; on Linux use `Ctrl+O`, which opens a built-in file browser.
+
+`qwctl` runs the same algorithm from the terminal on all three platforms — same detection, same warp, same 4× supersampling:
 
 ```bash
 qwctl auto scan.jpg --ratio a4p        # detect + rectify
@@ -76,23 +88,41 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 ## Usage
 
-1. Load an image: `⌘O`, drag a file onto the window, or `⌘V` to paste from the clipboard
+1. Load an image: `⌘O` (`Ctrl+O`), drag a file onto the window, or `Ctrl+V` to paste from the clipboard
 2. Click the four corners — order does not matter, the app figures out which one is top-left
 3. Hit `Return` to warp; the result window saves it as `<original-name>_校正.png`
 
-`⌘I` re-runs detection, `⌘N` starts a new task, `R` clears the points, arrow keys nudge the selected point, right-click deletes one.
+`Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, right-drag pans, wheel zooms.
 
 Full manual (Chinese): [`docs/使用说明.md`](docs/使用说明.md).
 
 ## Build
 
-Requires macOS 11+ and the Xcode command line tools (`clang++`). Nothing else to install.
+**macOS** — requires macOS 11+ and the Xcode command line tools. Nothing else:
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
 open build/QuadWarp.app
 ```
+
+**Windows** — requires Visual Studio 2019/2022 (Desktop C++) and CMake. Nothing else, no vcpkg:
+
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+build\Release\QuadWarp.exe
+```
+
+**Linux** — requires a compiler, CMake, and three system libraries:
+
+```bash
+sudo apt install build-essential cmake libx11-dev libfreetype-dev libfontconfig-dev   # Debian/Ubuntu
+cmake -S . -B build && cmake --build build -j
+./build/QuadWarp
+```
+
+If those libraries are missing, CMake simply skips the window and still builds `qwctl`.
 
 The product is `build/QuadWarp.app` — universal binary, ad-hoc signed, ready to double-click.
 Algorithm regression test:
@@ -123,9 +153,14 @@ include/qw_io.h             image I/O interface
 src/qw_core.cpp             core algorithm, plain C++: point ordering, homography, warp, detection
 src/qw_io.mm                image I/O for macOS: ImageIO (HEIC/TIFF/WebP, EXIF), PNG/JPEG
 src/qw_io_portable.cpp      image I/O for Windows/Linux: bundled stb headers, EXIF orientation
-src/qw_ui.mm                AppKit UI: canvas, toolbar, live preview, result window, shortcuts
+src/qw_ui_model.cpp         shared UI logic: layout, hit-testing, points, preview, export naming
+include/qw_ui_model.h       its interface + the draw-command list back ends execute
+src/qw_ui.mm                macOS front end: AppKit
+src/ui_win32.cpp            Windows front end: Win32 + GDI
+src/ui_linux.cpp            Linux front end: X11 + FreeType
 tools/qwctl.cpp             cross-platform command line front end
 tests/qw_test.cpp           algorithm regression test (portable)
+tests/qw_ui_test.cpp        shared-UI regression test: load, click four points, export
 third_party/stb/            stb_image + stb_image_write, public domain
 resources/AppIcon.icns      app icon
 resources/Info.plist.in     Info.plist template

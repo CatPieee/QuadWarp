@@ -4,11 +4,20 @@ QuadWarp ships in two shapes:
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| GUI app (click four corners) | ✅ AppKit | ❌ | ❌ |
+| GUI app (click four corners) | ✅ AppKit | ✅ Win32 + GDI | ✅ X11 + FreeType |
 | `qwctl` command line | ✅ | ✅ | ✅ |
 | Algorithm regression test | ✅ | ✅ | ✅ |
 
-The GUI is written directly against AppKit (`NSView`/`NSBezierPath`/`NSEvent`), so it only exists on macOS. The algorithm (`src/qw_core.cpp`) is plain C++17 with no system dependencies, and `qwctl` drives it from the terminal on all three platforms — same detection, same warp, same supersampling.
+Each platform has its own window code, written against what the OS already ships — AppKit on macOS, Win32 + GDI on Windows, X11 + FreeType + fontconfig on Linux. No Qt, no Electron, nothing to download. Layout, hit-testing, dragging, preview scheduling and export naming live in one shared, platform-free file (`src/qw_ui_model.cpp`); each front end is about 500 lines that draw a command list and forward events. `qw_ui_test` exercises that shared layer on all three platforms in CI.
+
+The algorithm (`src/qw_core.cpp`) is plain C++17 with no system dependencies, and `qwctl` drives it from the terminal on all three platforms — same detection, same warp, same supersampling.
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Open a file | `Cmd+O` (system dialog) | `Ctrl+O` (system dialog) | `Ctrl+O` (built-in browser) |
+| Drag a file onto the window | yes | yes | no (use the CLI argument or `Ctrl+O`) |
+| Paste an image from the clipboard | yes | yes | no (X11 image clipboard not implemented) |
+| High DPI | native | scaled by Windows (may look soft) | follows the X scaling |
 
 On macOS the CLI and the app share the same image backend (ImageIO). On Windows and Linux the CLI uses the bundled [stb](https://github.com/nothings/stb) headers (`third_party/stb`), so there is still nothing to install.
 
@@ -17,7 +26,7 @@ On macOS the CLI and the app share the same image backend (ImageIO). On Windows 
 ### Linux (Ubuntu / Debian)
 
 ```bash
-sudo apt install build-essential cmake
+sudo apt install build-essential cmake libx11-dev libfreetype-dev libfontconfig-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure

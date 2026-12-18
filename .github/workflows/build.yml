@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install GUI dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libfreetype-dev libfontconfig-dev xvfb
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -33,4 +37,11 @@ jobs:
 
       - name: Smoke test (CLI, Windows)
         if: runner.os == 'Windows'
-        run: .\build\Release\qwctl.exe detect examples/before.jpg
+        run: .\build\Release\qwctl.exe detect examples\before.jpg
+
+      # 界面冒烟：在虚拟显示里启动 5 秒，能活到超时说明窗口、字体、事件循环都正常
+      - name: Smoke test (GUI, Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a timeout 5 ./build/QuadWarp examples/before.jpg
+          test $? -eq 124

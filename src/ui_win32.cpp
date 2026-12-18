@@ -1,0 +1,549 @@
+// QuadWarp —— Windows 前端（Win32 + GDI，零第三方依赖）
+//
+// 布局和交互都在 qw_ui_model 里，这里负责：
+//   1. 把窗口消息翻译成模型事件（含"激活窗口那一下不落点"、拖文件进来）
+//   2. 把绘制指令用 GDI 画到双缓冲位图上
+// 编译器要求：MSVC 2019+（/utf-8）或 MinGW-w64。链接 gdi32/user32/comdlg32/shell32/msimg32。
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <windowsx.h>
+#include <commdlg.h>
+#include <shellapi.h>
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "qw_ui_model.h"
+
+namespace {
+
+QwUi* gUi = nullptr;
+HWND gWnd = nullptr;
+bool gFirstActivate = true;
+
+// ---------------- 编码转换 ----------------
+
+std::wstring utf8ToWide(const char* s) {
+    if (!s || !*s) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) return std::wstring();
+    std::wstring w(n - 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+    return w;
+}
+
+std::string wideToUtf8(const wchar_t* s) {
+    if (!s || !*s) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return std::string();
+    std::string a(n - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, &a[0], n, nullptr, nullptr);
+    return a;
+}
+
+// ---------------- 字体与文本 ----------------
+
+struct FontEntry { int px; HFONT font; };
+FontEntry gFonts[8];
+
+HFONT fontFor(float size) {
+    int px = (int)std::lround(size);
+    if (px < 6) px = 6;
+    for (auto& e : gFonts)
+        if (e.font && e.px == px) return e.font;
+    LOGFONTW lf = {};
+    lf.lfHeight = -px;
+    lf.lfWeight = FW_NORMAL;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    // 中文优先用微软雅黑，缺失时系统会自己回退
+    lstrcpynW(lf.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
+    HFONT f = CreateFontIndirectW(&lf);
+    for (auto& e : gFonts) {
+        if (!e.font) { e.px = px; e.font = f; break; }
+    }
+    return f;
+}
+
+float measureText(void*, const char* s, float size) {
+    std::wstring w = utf8ToWide(s);
+    if (w.empty()) return 0;
+    HDC dc = GetDC(gWnd);
+    HGDIOBJ old = SelectObject(dc, fontFor(size));
+    SIZE sz = {};
+    GetTextExtentPoint32W(dc, w.c_str(), (int)w.size(), &sz);
+    SelectObject(dc, old);
+    ReleaseDC(gWnd, dc);
+    return (float)sz.cx;
+}
+
+// ---------------- 图像 -> HBITMAP（缓存，避免每帧重建） ----------------
+
+struct CacheEntry {
+    const Img* img = nullptr;
+    const unsigned char* data = nullptr;
+    int w = 0, h = 0;
+    HBITMAP bmp = nullptr;
+};
+
+CacheEntry gCache[6];
+
+HBITMAP bitmapFor(const Img* img) {
+    if (!img || !img->ok()) return nullptr;
+    for (auto& e : gCache) {
+        if (e.img == img && e.data == img->px.data() && e.w == img->w && e.h == img->h)
+            return e.bmp;
+    }
+    // 找一个空位或最老的换掉
+    CacheEntry* slot = &gCache[0];
+    for (auto& e : gCache) {
+        if (!e.bmp) { slot = &e; break; }
+    }
+    if (slot->bmp) DeleteObject(slot->bmp);
+
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = img->w;
+    bi.bmiHeader.biHeight = -img->h;   // 负值 = 自上而下
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HDC dc = GetDC(gWnd);
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(gWnd, dc);
+    if (!bmp || !bits) return nullptr;
+
+    unsigned char* dst = (unsigned char*)bits;
+    const bool gray = (img->c == 1);
+    for (int y = 0; y < img->h; ++y) {
+        const unsigned char* src = img->row(y);
+        unsigned char* d = dst + (size_t)y * img->w * 4;
+        for (int x = 0; x < img->w; ++x) {
+            unsigned char r, g, b;
+            if (gray) { r = g = b = src[x]; }
+            else { r = src[x * 3]; g = src[x * 3 + 1]; b = src[x * 3 + 2]; }
+            d[x * 4 + 0] = b;
+            d[x * 4 + 1] = g;
+            d[x * 4 + 2] = r;
+            d[x * 4 + 3] = 255;
+        }
+    }
+    slot->img = img;
+    slot->data = img->px.data();
+    slot->w = img->w;
+    slot->h = img->h;
+    slot->bmp = bmp;
+    return bmp;
+}
+
+// 半透明纯色填充（遮罩用）
+void fillAlpha(HDC dc, RECT rc, uint32_t argb) {
+    static HBITMAP sq = nullptr;
+    static void* sqBits = nullptr;
+    if (!sq) {
+        BITMAPINFO bi = {};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = 1;
+        bi.bmiHeader.biHeight = -1;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        HDC sdc = GetDC(nullptr);
+        sq = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &sqBits, nullptr, 0);
+        ReleaseDC(nullptr, sdc);
+    }
+    if (!sq || !sqBits) return;
+    unsigned char* p = (unsigned char*)sqBits;
+    p[0] = (unsigned char)(argb & 255);
+    p[1] = (unsigned char)((argb >> 8) & 255);
+    p[2] = (unsigned char)((argb >> 16) & 255);
+    p[3] = 255;
+
+    HDC mem = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(mem, sq);
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)(argb >> 24), AC_SRC_ALPHA};
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w > 0 && h > 0)
+        AlphaBlend(dc, rc.left, rc.top, w, h, mem, 0, 0, 1, 1, bf);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+}
+
+// ---------------- 绘制 ----------------
+
+void render(HDC dc, const std::vector<QwCmd>& cmds) {
+    SetBkMode(dc, TRANSPARENT);
+    for (const QwCmd& c : cmds) {
+        COLORREF col = RGB((c.color >> 16) & 255, (c.color >> 8) & 255, c.color & 255);
+        switch (c.kind) {
+            case QW_RECT: {
+                RECT rc = {(LONG)c.x, (LONG)c.y, (LONG)(c.x + c.w), (LONG)(c.y + c.h)};
+                if ((c.color >> 24) != 255) { fillAlpha(dc, rc, c.color); break; }
+                HBRUSH br = CreateSolidBrush(col);
+                FillRect(dc, &rc, br);
+                DeleteObject(br);
+                break;
+            }
+            case QW_FRAME: {
+                HPEN pen = CreatePen(PS_SOLID, 1, col);
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                HGDIOBJ oldBr = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Rectangle(dc, (int)c.x, (int)c.y, (int)(c.x + c.w + 1), (int)(c.y + c.h + 1));
+                SelectObject(dc, oldPen);
+                SelectObject(dc, oldBr);
+                DeleteObject(pen);
+                break;
+            }
+            case QW_LINE: {
+                HPEN pen = CreatePen(PS_SOLID, (int)std::max(1.f, c.r), col);
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                MoveToEx(dc, (int)c.x, (int)c.y, nullptr);
+                LineTo(dc, (int)c.x2, (int)c.y2);
+                SelectObject(dc, oldPen);
+                DeleteObject(pen);
+                break;
+            }
+            case QW_DISC: {
+                HBRUSH br = CreateSolidBrush(col);
+                HGDIOBJ oldBr = SelectObject(dc, br);
+                HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+                Ellipse(dc, (int)(c.x - c.r), (int)(c.y - c.r), (int)(c.x + c.r),
+                        (int)(c.y + c.r));
+                SelectObject(dc, oldBr);
+                SelectObject(dc, oldPen);
+                DeleteObject(br);
+                break;
+            }
+            case QW_RING: {
+                HPEN pen = CreatePen(PS_SOLID, (int)std::max(1.f, c.x2), col);
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                HGDIOBJ oldBr = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Ellipse(dc, (int)(c.x - c.r), (int)(c.y - c.r), (int)(c.x + c.r),
+                        (int)(c.y + c.r));
+                SelectObject(dc, oldPen);
+                SelectObject(dc, oldBr);
+                DeleteObject(pen);
+                break;
+            }
+            case QW_IMAGE: {
+                HBITMAP bmp = bitmapFor(c.img);
+                if (!bmp) break;
+                HDC mem = CreateCompatibleDC(dc);
+                HGDIOBJ old = SelectObject(mem, bmp);
+                SetStretchBltMode(dc, HALFTONE);
+                SetBrushOrgEx(dc, 0, 0, nullptr);
+                StretchBlt(dc, (int)c.x, (int)c.y, (int)c.w, (int)c.h, mem, 0, 0,
+                           (int)c.img->w, (int)c.img->h, SRCCOPY);
+                SetStretchBltMode(dc, COLORONCOLOR);
+                SelectObject(mem, old);
+                DeleteDC(mem);
+                break;
+            }
+            case QW_TEXT: {
+                std::wstring w = utf8ToWide(c.text.c_str());
+                if (w.empty()) break;
+                HGDIOBJ old = SelectObject(dc, fontFor(c.size));
+                SetTextColor(dc, col);
+                UINT fmt = DT_TOP | DT_SINGLELINE | DT_NOPREFIX;
+                if (c.align == 1) fmt |= DT_CENTER;
+                else if (c.align == 2) fmt |= DT_RIGHT;
+                float boxW = measureText(nullptr, c.text.c_str(), c.size) + 4;
+                float left = c.x - (c.align == 1 ? boxW / 2 : (c.align == 2 ? boxW : 0));
+                RECT rc = {(LONG)left, (LONG)c.y, (LONG)(left + boxW), (LONG)(c.y + c.size * 2)};
+                DrawTextW(dc, w.c_str(), (int)w.size(), &rc, fmt);
+                SelectObject(dc, old);
+                break;
+            }
+            default: break;
+        }
+    }
+}
+
+void paint(HWND hwnd) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) { EndPaint(hwnd, &ps); return; }
+
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    HGDIOBJ old = SelectObject(mem, bmp);
+
+    std::vector<QwCmd> cmds;
+    if (gUi) gUi->build(cmds);
+    render(mem, cmds);
+
+    BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    EndPaint(hwnd, &ps);
+}
+
+void requestRedraw() { if (gWnd) InvalidateRect(gWnd, nullptr, FALSE); }
+
+// ---------------- 文件对话框 / 剪贴板 ----------------
+
+void openFileDialog() {
+    wchar_t buf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = gWnd;
+    ofn.lpstrFilter = L"图片 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp)\0"
+                      L"*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.lpstrTitle = L"打开图片";
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::string path = wideToUtf8(buf);
+    std::string err;
+    if (!gUi->loadFile(path.c_str(), err)) gUi->note(err);
+}
+
+// 从剪贴板取图（支持别的程序复制的位图，比如截图工具）
+bool clipboardImage(Img& out) {
+    if (!OpenClipboard(gWnd)) return false;
+    HANDLE h = GetClipboardData(CF_DIB);
+    if (!h) { CloseClipboard(); return false; }
+    const unsigned char* p = (const unsigned char*)GlobalLock(h);
+    if (!p) { CloseClipboard(); return false; }
+
+    BITMAPINFOHEADER* bih = (BITMAPINFOHEADER*)p;
+    int w = bih->biWidth, hgt = bih->biHeight;
+    int bpp = bih->biBitCount;
+    bool topDown = hgt < 0;
+    int h = topDown ? -hgt : hgt;
+    bool palette = (bpp == 8);
+    int colors = palette ? (bih->biClrUsed ? (int)bih->biClrUsed : (1 << bpp)) : 0;
+    const unsigned char* pal = p + bih->biSize;
+    const unsigned char* bits = pal + colors * 4;
+
+    bool ok = false;
+    if (w > 0 && h > 0 && (bpp == 24 || bpp == 32 || palette) && bih->biCompression == BI_RGB) {
+        int stride = ((w * bpp + 31) / 32) * 4;
+        out = Img(w, h, 3);
+        for (int y = 0; y < h; ++y) {
+            const unsigned char* srow = bits + (size_t)(topDown ? y : h - 1 - y) * stride;
+            unsigned char* drow = out.row(y);
+            for (int x = 0; x < w; ++x) {
+                unsigned char r, g, b;
+                if (bpp == 24) {
+                    b = srow[x * 3 + 0];
+                    g = srow[x * 3 + 1];
+                    r = srow[x * 3 + 2];
+                } else if (bpp == 32) {
+                    b = srow[x * 4 + 0];
+                    g = srow[x * 4 + 1];
+                    r = srow[x * 4 + 2];
+                } else {
+                    int idx = srow[x];
+                    b = pal[idx * 4 + 0];
+                    g = pal[idx * 4 + 1];
+                    r = pal[idx * 4 + 2];
+                }
+                drow[x * 3 + 0] = r;
+                drow[x * 3 + 1] = g;
+                drow[x * 3 + 2] = b;
+            }
+        }
+        ok = true;
+    }
+    GlobalUnlock(h);
+    CloseClipboard();
+    return ok;
+}
+
+void pasteFromClipboard() {
+    Img img;
+    if (!clipboardImage(img)) {
+        gUi->note("剪贴板里没有图片（先用截图工具复制一张）");
+        return;
+    }
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char name[64];
+    snprintf(name, sizeof name, "剪贴板_%02d%02d%02d", st.wHour, st.wMinute, st.wSecond);
+    gUi->setImage(std::move(img), name, "");
+}
+
+int mapKey(WPARAM vk) {
+    switch (vk) {
+        case VK_RETURN: return QW_KEY_ENTER;
+        case VK_ESCAPE: return QW_KEY_ESC;
+        case VK_BACK: return QW_KEY_BACKSPACE;
+        case VK_DELETE: return QW_KEY_DELETE;
+        case 'R': return QW_KEY_R;
+        case 'F': return QW_KEY_F;
+        case 'N': return QW_KEY_N;
+        case 'O': return QW_KEY_O;
+        case 'V': return QW_KEY_V;
+        case 'I': return QW_KEY_I;
+        default: return QW_KEY_NONE;
+    }
+}
+
+LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_PAINT:
+            paint(hwnd);
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SIZE:
+            if (gUi) {
+                gUi->resize(LOWORD(lp), HIWORD(lp));
+                requestRedraw();
+            }
+            return 0;
+        case WM_GETMINMAXINFO: {
+            MINMAXINFO* mm = (MINMAXINFO*)lp;
+            mm->ptMinTrackSize.x = 900;
+            mm->ptMinTrackSize.y = 560;
+            return 0;
+        }
+        case WM_ACTIVATE:
+            // 刚点回来激活窗口的那一下不落点（第一次启动不算）
+            if (LOWORD(wp) != WA_INACTIVE) {
+                if (gFirstActivate) gFirstActivate = false;
+                else if (gUi) gUi->suppressNextClick();
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), false, false);
+            requestRedraw();
+            return 0;
+        case WM_RBUTTONDOWN:
+            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), true, false);
+            requestRedraw();
+            return 0;
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+            if (gUi) gUi->mouseUp((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+            requestRedraw();
+            return 0;
+        case WM_MOUSEMOVE:
+            if (gUi) {
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                gUi->mouseMove((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+                if (wp & MK_LBUTTON || wp & MK_RBUTTON)
+                    gUi->mouseDrag((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+                requestRedraw();
+            }
+            return 0;
+        case WM_MOUSEWHEEL: {
+            POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd, &pt);
+            if (gUi) gUi->wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / 120.f, (float)pt.x, (float)pt.y);
+            requestRedraw();
+            return 0;
+        }
+        case WM_KEYDOWN: {
+            if (!gUi) return 0;
+            int k = mapKey(wp);
+            if (k) {
+                bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                gUi->key(k, ctrl);
+                requestRedraw();
+            }
+            return 0;
+        }
+        case WM_DROPFILES: {
+            HDROP drop = (HDROP)wp;
+            wchar_t path[1024];
+            if (DragQueryFileW(drop, 0, path, 1024) && gUi) {
+                std::string p = wideToUtf8(path);
+                std::string err;
+                if (!gUi->loadFile(p.c_str(), err)) gUi->note(err);
+                requestRedraw();
+            }
+            DragFinish(drop);
+            return 0;
+        }
+        case WM_TIMER:
+            if (gUi) {
+                gUi->tick();
+                int req = gUi->takeRequest();
+                if (req == QW_REQ_OPEN) openFileDialog();
+                else if (req == QW_REQ_PASTE) pasteFromClipboard();
+                if (gUi->redrawPending()) requestRedraw();
+            }
+            return 0;
+        case WM_CREATE:
+            DragAcceptFiles(hwnd, TRUE);
+            SetTimer(hwnd, 1, 25, nullptr);
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, 1);
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    QwUi ui;
+    gUi = &ui;
+    ui.setMeasure(measureText, nullptr);
+
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = wndProc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"QuadWarpWindow";
+    wc.hIcon = LoadIconW(inst, L"APPICON");
+    RegisterClassExW(&wc);
+
+    RECT rc = {0, 0, 1240, 840};
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    gWnd = CreateWindowExW(0, L"QuadWarpWindow", L"四点校正",
+                           WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                           rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, inst,
+                           nullptr);
+    if (!gWnd) return 1;
+
+    GetClientRect(gWnd, &rc);
+    ui.resize(rc.right, rc.bottom);
+    ShowWindow(gWnd, SW_SHOW);
+    UpdateWindow(gWnd);
+
+    // 命令行里带了图片路径就直接打开
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool opened = false;
+    for (int i = 1; argv && i < argc; ++i) {
+        if (argv[i][0] == L'-') continue;
+        std::string p = wideToUtf8(argv[i]);
+        std::string err;
+        if (ui.loadFile(p.c_str(), err)) { opened = true; break; }
+    }
+    if (argv) LocalFree(argv);
+    if (!opened)
+        ui.note("Ctrl+O 打开图片，也可以把图片直接拖进窗口，或 Ctrl+V 粘贴剪贴板图片");
+    requestRedraw();
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}

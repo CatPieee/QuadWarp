@@ -31,6 +31,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # Synthetic pictures with a known answer: corners must land within 8 px
+      - name: Detection benchmark (Linux)
+        if: runner.os == 'Linux'
+        run: ./build/qw_eval 3
+
       - name: Smoke test (CLI)
         if: runner.os != 'Windows'
         run: ./build/qwctl detect examples/before.jpg

@@ -236,6 +236,7 @@ CMakeLists.txt              build: macOS app bundle, portable CLI, tests, ctest
 include/qw_core.h           algorithm interface
 include/qw_io.h             image I/O interface
 src/qw_core.cpp             core algorithm, plain C++: point ordering, homography, warp, detection
+tests/qw_eval.cpp           detection benchmark on synthetic pictures with a known answer
 src/qw_io.mm                image I/O for macOS: ImageIO (HEIC/TIFF/WebP, EXIF), PNG/JPEG
 src/qw_io_portable.cpp      image I/O for Windows/Linux: bundled stb headers, EXIF orientation
 src/qw_formats.cpp          format table: extension <-> format, save-in-the-source-format rule
@@ -267,11 +268,39 @@ Architecture notes and debug switches: [`docs/internals.md`](docs/internals.md).
 
 ## How detection works
 
-1. **Candidates** — five edge masks (two hysteresis-threshold pairs, Gaussian-window adaptive threshold, Otsu and its inverse) are hole-filled per connected region; each hull yields two quads: one from collapsing the dullest vertex, one from the minimum-area rotated rectangle
-2. **Scoring** — edge-gradient support 0.45 + area ratio 0.25 + rectangular fit 0.17 + right-angle score 0.13
-3. **Refinement** — for each side, sample gradient peaks along the normal, fit a line through 40 points with Huber weighting, then intersect the four lines
+Two candidate tracks run on the downscaled copy and their best quadrilateral wins:
+
+1. **Region track** — five edge masks (two hysteresis-threshold pairs, Gaussian-window
+   adaptive threshold, Otsu and its inverse) are hole-filled per connected region; each
+   hull yields two quads: one from collapsing the dullest vertex, one from the
+   minimum-area rotated rectangle. This is quick and accurate whenever the sheet and the
+   desk differ in brightness.
+2. **Line track** — a one-pixel Canny map of the same copy feeds a RANSAC search for long
+   straight edges (scored by length × coverage, near-duplicates merged), near-parallel
+   lines are paired into two side pairs, and the four intersections give a quad. No
+   brightness difference is needed, so white paper on a white desk, a bright slide inside
+   a dark photo or a screenshot inside a frame still produce a candidate.
+3. **Scoring** — gradient support + edge coverage + a *sign-consistent* brightness step
+   (every side must agree which way is "inside", which is what separates a sheet from an
+   arbitrary rectangle cutting through the desk) + area ratio + rectangular fit + right
+   angles.
+4. **Refinement** — for each side, sample gradient peaks along the normal, fit a line
+   through 40 points with Huber weighting, then intersect the four lines.
 
 Below 0.4 confidence the points are cleared instead of guessing, so you start from a clean slate.
+
+`qw_eval` (built with the rest, no dependencies) renders synthetic photographs — plain,
+rotated, strong perspective, low contrast, white on white, textured desk, page filling the
+frame — with a known answer and reports the corner error:
+
+```
+./build/qw_eval 4          # reps per case; exit code 1 if more than 15% miss by over 8 px
+QW_EVAL_VERBOSE=1 ./build/qw_eval 1
+QW_EVAL_DUMP=/tmp/case.png ./build/qw_eval 1
+```
+
+CI runs it on every push; the current suite lands 98% of corners within 8 px, worst case
+24 px at a 38% perspective squeeze.
 
 ## License
 

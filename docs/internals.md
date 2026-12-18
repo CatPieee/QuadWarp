@@ -56,10 +56,15 @@ implementation and behaves the same (that implementation is no longer maintained
 
 - `orderPoints` / `autoSize` / `warpByQuad` (4× supersampling plus area downscale, so
   shrinking never produces moire)
-- `detectQuad`: five edge masks (two hysteresis pairs, adaptive threshold, Otsu and its
-  inverse) produce the candidate regions, then edge support 0.45 + area 0.25 + rectangle
-  fit 0.17 + right angles 0.13 pick the winner, and finally gradient peaks along the four
-  sides are fitted as lines and intersected
+- `detectQuad` started as the same five edge masks, but the masks only work when the sheet
+  and the desk differ in brightness, so detection now has two candidate tracks: the
+  region track (five masks → hulls → reduced quad and minimum-area rectangle) and a line
+  track (Canny → RANSAC long straight lines → near-parallel pairs → four intersections).
+  Candidates are scored with gradient support, edge coverage and a sign-consistent
+  brightness step, and the winner is refined by fitting the four sides as lines and
+  intersecting them
+- `tests/qw_eval.cpp` builds synthetic photographs with a known answer and measures the
+  corner error; it is the regression test for any change to detection
 - UI: same toolbar layout, same shortcuts, same export naming
 
 ## Shortcuts

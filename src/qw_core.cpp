@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <queue>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 
@@ -16,6 +17,7 @@ static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (
 static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 struct Pt { float x = 0, y = 0; };
+typedef std::vector<unsigned char> Mask;   // 0 / 255
 
 // ---------------------------------------------------------------- basics
 
@@ -378,8 +380,75 @@ static float edgeSupport(const Pt q[4], const std::vector<float>& grad, int gw, 
     return medianOf(vals);
 }
 
+
+// How much of the four edges actually sits on a one-pixel edge map: a page outline is
+// continuous, a line of text or a shadow is not.
+static float edgeCoverage(const Pt q[4], const Mask& edges, int gw, int gh) {
+    int hits = 0, total = 0;
+    for (int i = 0; i < 4; i++) {
+        Pt p0 = q[i], p1 = q[(i + 1) % 4];
+        float L = sqrtf((p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y));
+        if (L < 8) continue;
+        int n = std::max(16, (int)(L / 3));
+        for (int sz = 0; sz < n; sz++) {
+            float t = 0.02f + 0.96f * (float)sz / (float)(n - 1);
+            int x = (int)lroundf(p0.x + (p1.x - p0.x) * t);
+            int y = (int)lroundf(p0.y + (p1.y - p0.y) * t);
+            bool hit = false;
+            for (int dy = -1; dy <= 1 && !hit; dy++)
+                for (int dx = -1; dx <= 1 && !hit; dx++) {
+                    int xx = x + dx, yy = y + dy;
+                    if (xx >= 0 && xx < gw && yy >= 0 && yy < gh && edges[(size_t)yy * gw + xx])
+                        hit = true;
+                }
+            total++;
+            if (hit) hits++;
+        }
+    }
+    return total ? (float)hits / (float)total : 0.f;
+}
+
+// Brightness step across each edge, a few pixels in and out. A real sheet is uniformly
+// lighter (or darker) than the desk behind it, so what matters is not how big the step is
+// but that every edge agrees on its sign: paper on a white desk still gives a clean,
+// consistent step where an arbitrary rectangle cuts through the desk gives noise.
+static float edgeStepScore(const Img& gray, const Pt q[4]) {
+    std::vector<float> steps;
+    for (int i = 0; i < 4; i++) {
+        Pt p0 = q[i], p1 = q[(i + 1) % 4];
+        float L = sqrtf((p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y));
+        if (L < 10) continue;
+        float ux = (p1.x - p0.x) / L, uy = (p1.y - p0.y) / L;
+        float nx = -uy, ny = ux;
+        int n = std::max(10, (int)(L / 10));
+        for (int sz = 1; sz < n - 1; sz++) {
+            float t = (float)sz / (float)(n - 1);
+            float cx = p0.x + (p1.x - p0.x) * t, cy = p0.y + (p1.y - p0.y) * t;
+            float in = 0, out = 0;
+            int ic = 0, oc = 0;
+            for (int k = 3; k <= 6; k++) {
+                float ix = cx - nx * k, iy = cy - ny * k, ox = cx + nx * k, oy = cy + ny * k;
+                if (ix >= 0 && ix < gray.w && iy >= 0 && iy < gray.h) { in += gray.row((int)iy)[(int)ix]; ic++; }
+                if (ox >= 0 && ox < gray.w && oy >= 0 && oy < gray.h) { out += gray.row((int)oy)[(int)ox]; oc++; }
+            }
+            if (ic && oc) steps.push_back(in / ic - out / oc);
+        }
+    }
+    if (steps.size() < 8) return 0.f;
+    int pos = 0;
+    for (float v : steps) if (v > 0) pos++;
+    const float frac = (float)std::max(pos, (int)steps.size() - pos) / (float)steps.size();
+    const float sgn = (pos * 2 >= (int)steps.size()) ? 1.f : -1.f;
+    std::vector<float> mags;
+    for (float v : steps) if (v * sgn > 2.f) mags.push_back(fabsf(v));
+    if (mags.size() < 8) return 0.f;
+    const float mag = medianOf(mags);
+    return clampf(frac - 0.5f, 0.f, 1.f) * 2.f * clampf(mag / 10.f, 0.f, 1.f);
+}
+
 static float quadScore(const Pt q[4], float imgArea, const std::vector<float>& grad,
-                       int gw, int gh, float scale) {
+                       int gw, int gh, float scale, const Mask* edges = nullptr,
+                       const Img* gray = nullptr) {
     if (!isConvex(q)) return 0.f;
     float area = polyArea(q, 4);
     if (area < imgArea * 0.05f) return 0.f;
@@ -417,11 +486,18 @@ static float quadScore(const Pt q[4], float imgArea, const std::vector<float>& g
     }
     float ang = std::max(0.f, 1.f - (angSum / 4.f) / 35.f);
 
-    return 0.45f * edgeSupport(q, grad, gw, gh, scale) + 0.25f * a + 0.17f * rect + 0.13f * ang;
+    const float sup = edgeSupport(q, grad, gw, gh, scale);
+    if (!edges || !gray)
+        return 0.45f * sup + 0.25f * a + 0.17f * rect + 0.13f * ang;
+
+    // With a thin edge map available, a continuous outline and a visible brightness step
+    // carry more weight than the raw gradient average
+    const float cov = edgeCoverage(q, *edges, gw, gh);
+    const float step = edgeStepScore(*gray, q);
+    return 0.24f * sup + 0.14f * cov + 0.26f * step + 0.14f * a + 0.12f * rect + 0.10f * ang;
 }
 
 // mask helpers
-typedef std::vector<unsigned char> Mask;
 
 static Mask dilate5(const Mask& m, int w, int h) {
     Mask o(m.size(), 0);
@@ -758,6 +834,13 @@ static bool fitLines(const Img& gray, const Pt quad[4], int r, int n,
     return true;
 }
 
+static bool lineIntersect(Pt a1, Pt d1, Pt a2, Pt d2, Pt& out);
+
+static bool lineCross(float ax, float ay, float adx, float ady,
+                      float bx, float by, float bdx, float bdy, Pt& out) {
+    return lineIntersect(Pt{ax, ay}, Pt{adx, ady}, Pt{bx, by}, Pt{bdx, bdy}, out);
+}
+
 static bool lineIntersect(Pt a1, Pt d1, Pt a2, Pt d2, Pt& out) {
     double det = (double)d1.x * (-d2.y) - (double)d1.y * (-d2.x);
     if (fabs(det) < 1e-9) return false;
@@ -779,6 +862,180 @@ static bool refineQuad(const Img& gray, const Pt quad[4], int r, Pt out[4]) {
     if (polyArea(q, 4) < 0.03f * gray.w * gray.h) return false;
     for (int i = 0; i < 4; i++) out[i] = q[i];
     return true;
+}
+
+
+// ---------------------------------------------------------------- line candidates
+//
+// The component masks above need the page and the desk to differ in brightness. The
+// line pass does not: it works on a one-pixel Canny map, finds the long straight edges
+// of the whole picture, and pairs them into quadrilaterals. That is what keeps the
+// detector working on white paper on a white desk, or a screenshot inside a dark slide.
+
+static void cannyEdges(const Img& g, int w, int h, std::vector<float>& mag, Mask& edges,
+                       float hiPercentile, float loFrac) {
+    mag.assign((size_t)w * h, 0.f);
+    Img b = gauss5(g);
+    std::vector<float> ang((size_t)w * h, 0.f);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            int x0 = clampi(x - 1, 0, w - 1), x1 = clampi(x + 1, 0, w - 1);
+            int y0 = clampi(y - 1, 0, h - 1), y1 = clampi(y + 1, 0, h - 1);
+            int a = b.row(y0)[x0], bb = b.row(y0)[x], c2 = b.row(y0)[x1];
+            int d = b.row(y)[x0], f = b.row(y)[x1];
+            int gi = b.row(y1)[x0], h2 = b.row(y1)[x], i2 = b.row(y1)[x1];
+            float gx = (float)((c2 + 2 * f + i2) - (a + 2 * d + gi));
+            float gy = (float)((gi + 2 * h2 + i2) - (a + 2 * bb + c2));
+            mag[(size_t)y * w + x] = sqrtf(gx * gx + gy * gy);
+            ang[(size_t)y * w + x] = atan2f(gy, gx);
+        }
+    }
+    // non-maximum suppression across the gradient direction: one pixel per edge
+    std::vector<float> thin((size_t)w * h, 0.f);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            size_t id = (size_t)y * w + x;
+            float m = mag[id];
+            if (m <= 0) continue;
+            float t = ang[id];
+            float dx = cosf(t), dy = sinf(t);
+            auto at = [&](float ox, float oy) {
+                int xx = clampi((int)lroundf(x + ox), 0, w - 1);
+                int yy = clampi((int)lroundf(y + oy), 0, h - 1);
+                return mag[(size_t)yy * w + xx];
+            };
+            if (m >= at(dx, dy) && m >= at(-dx, -dy)) thin[id] = m;
+        }
+    }
+    // A flat picture has no real edges: without a floor the percentile would promote
+    // sensor noise to "edges" and any rectangle would look well supported
+    float hi = std::max(percentileOf(thin, hiPercentile), 16.f);
+    float lo = hi * loFrac;
+    edges.assign((size_t)w * h, 0);
+    std::vector<int> st;
+    for (size_t i = 0; i < thin.size(); i++)
+        if (thin[i] >= hi) { edges[i] = 255; st.push_back((int)i); }
+    while (!st.empty()) {
+        int p = st.back(); st.pop_back();
+        int px = p % w, py = p / w;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                int nx = px + dx, ny = py + dy;
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                size_t id = (size_t)ny * w + nx;
+                if (!edges[id] && thin[id] >= lo) { edges[id] = 255; st.push_back((int)id); }
+            }
+    }
+}
+
+struct QwLine {
+    float px, py;     // a point on the line
+    float dx, dy;     // unit direction
+    float len;        // span that actually sits on edges
+    float support;    // 0..1, fraction of that span covered
+};
+
+// Walk the line through the image and measure how long it is and how continuous
+static void lineSupport(const Mask& e, int w, int h, float px, float py, float dx, float dy,
+                        float& lenOut, float& supportOut) {
+    int hits = 0, samples = 0;
+    float firstT = 0, lastT = 0;
+    bool any = false;
+    const int maxT = (int)(sqrtf((float)w * w + (float)h * h)) / 2 + 1;
+    for (int s = -1; s <= 1; s += 2) {
+        for (int t = 0; t <= maxT; t++) {
+            if (s < 0 && t == 0) continue;
+            float x = px + dx * (float)(t * s), y = py + dy * (float)(t * s);
+            if (x < 0 || y < 0 || x >= w || y >= h) break;
+            bool hit = false;
+            int xi = (int)lroundf(x), yi = (int)lroundf(y);
+            for (int oy = -1; oy <= 1 && !hit; oy++)
+                for (int ox = -1; ox <= 1 && !hit; ox++) {
+                    int xx = xi + ox, yy = yi + oy;
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                    if (e[(size_t)yy * w + xx]) hit = true;
+                }
+            samples++;
+            if (hit) {
+                hits++;
+                float tt = (float)(t * s);
+                if (!any) { firstT = lastT = tt; any = true; }
+                firstT = std::min(firstT, tt);
+                lastT = std::max(lastT, tt);
+            }
+        }
+    }
+    lenOut = any ? (lastT - firstT + 1.f) : 0.f;
+    supportOut = samples ? (float)hits / (float)samples : 0.f;
+}
+
+// Sample pairs of edge pixels, keep lines that are long and well covered, and suppress
+// lines that say the same thing as one already kept
+static std::vector<QwLine> ransacLines(const Mask& edges, int w, int h,
+                                       const std::vector<Pt>& pool, int iterations,
+                                       int maxLines, float minLen) {
+    std::vector<QwLine> out;
+    if (pool.size() < 8) return out;
+    unsigned seed = 12345u;
+    auto rnd = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (unsigned)(seed >> 8);
+    };
+    for (int it = 0; it < iterations && (int)out.size() < maxLines; it++) {
+        const Pt& a = pool[rnd() % pool.size()];
+        const Pt& b = pool[rnd() % pool.size()];
+        float dx = b.x - a.x, dy = b.y - a.y;
+        float L = sqrtf(dx * dx + dy * dy);
+        if (L < minLen * 0.6f) continue;
+        dx /= L; dy /= L;
+        float len = 0, sup = 0;
+        lineSupport(edges, w, h, a.x, a.y, dx, dy, len, sup);
+        if (len < minLen || sup < 0.55f) continue;
+        QwLine ln{a.x, a.y, dx, dy, len, sup};
+        bool dup = false;
+        for (const QwLine& o : out) {
+            if (fabsf(o.dx * ln.dx + o.dy * ln.dy) < 0.985f) continue;   // > ~10 degrees apart
+            float nx = -ln.dx, ny = -ln.dy;
+            float off = fabsf((o.px - ln.px) * nx + (o.py - ln.py) * ny);
+            if (off < 8.f) { dup = true; break; }
+        }
+        if (!dup) out.push_back(ln);
+    }
+    std::sort(out.begin(), out.end(), [](const QwLine& a, const QwLine& b) {
+        return a.len * a.support > b.len * b.support;
+    });
+    return out;
+}
+
+// Two roughly parallel lines make a side pair; two side pairs of clearly different
+// direction make four lines, and four lines make a quadrilateral
+static void linesToQuads(const std::vector<QwLine>& lines, float diag,
+                         std::vector<std::array<Pt, 4>>* out) {
+    struct Pair { int a, b; float angle; };
+    std::vector<Pair> pairs;
+    for (size_t i = 0; i < lines.size(); i++)
+        for (size_t j = i + 1; j < lines.size(); j++) {
+            const QwLine &A = lines[i], &B = lines[j];
+            if (fabsf(A.dx * B.dx + A.dy * B.dy) < 0.965f) continue;     // not parallel enough
+            float nx = -A.dx, ny = -A.dy;
+            float off = fabsf((B.px - A.px) * nx + (B.py - A.py) * ny);
+            if (off < diag * 0.12f) continue;                             // too close to be two sides
+            pairs.push_back(Pair{(int)i, (int)j, atan2f(A.dy, A.dx)});
+        }
+    for (size_t i = 0; i < pairs.size(); i++)
+        for (size_t j = i + 1; j < pairs.size(); j++) {
+            float d = fabsf(pairs[i].angle - pairs[j].angle);
+            while (d > 3.14159265f) d = 6.2831853f - d;
+            if (d < 0.55f || d > 2.6f) continue;                          // roughly 30..150 degrees
+            const QwLine &A0 = lines[pairs[i].a], &A1 = lines[pairs[i].b];
+            const QwLine &B0 = lines[pairs[j].a], &B1 = lines[pairs[j].b];
+            Pt p00, p01, p11, p10;
+            if (!lineCross(A0.px, A0.py, A0.dx, A0.dy, B0.px, B0.py, B0.dx, B0.dy, p00)) continue;
+            if (!lineCross(A0.px, A0.py, A0.dx, A0.dy, B1.px, B1.py, B1.dx, B1.dy, p01)) continue;
+            if (!lineCross(A1.px, A1.py, A1.dx, A1.dy, B1.px, B1.py, B1.dx, B1.dy, p11)) continue;
+            if (!lineCross(A1.px, A1.py, A1.dx, A1.dy, B0.px, B0.py, B0.dx, B0.dy, p10)) continue;
+            out->push_back({p00, p01, p11, p10});
+        }
 }
 
 bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
@@ -823,9 +1080,30 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
         masks.push_back(b); isEdge.push_back(false);
     }
 
+    // A shared one-pixel edge map on the working copy, used for scoring and for the
+    // line pass below
+    std::vector<float> magSmall;
+    Mask edgeSmall;
+    cannyEdges(small, small.w, small.h, magSmall, edgeSmall, 0.96f, 0.35f);
+
     Pt best[4];
     float bestScore = 0;
     bool found = false;
+    auto consider = [&](const Pt q[4]) {
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        for (int i = 0; i < 4; i++) {
+            x0 = std::min(x0, q[i].x); x1 = std::max(x1, q[i].x);
+            y0 = std::min(y0, q[i].y); y1 = std::max(y1, q[i].y);
+        }
+        if ((x1 - x0) > 0.94f * small.w && (y1 - y0) > 0.94f * small.h) return;
+        float sc = quadScore(q, imgArea, gradS, small.w, small.h, scaleS, &edgeSmall, &small);
+        if (qwDebug()) fprintf(stderr, "   cand box=%.1fx%.1f score=%.3f\n", x1 - x0, y1 - y0, sc);
+        if (sc > bestScore) {
+            bestScore = sc;
+            for (int i = 0; i < 4; i++) best[i] = q[i];
+            found = true;
+        }
+    };
     for (size_t mi = 0; mi < masks.size(); mi++) {
         Mask m = isEdge[mi] ? fillHoles(dilate5(masks[mi], small.w, small.h), small.w, small.h)
                             : close5(masks[mi], small.w, small.h, 2);
@@ -845,23 +1123,30 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
             minAreaRect(hull, mr);
             for (int i = 0; i < 4; i++) cands[nc][i] = mr[i];
             nc++;
-            for (int ci = 0; ci < nc; ci++) {
-                Pt* q = cands[ci];
-                float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-                for (int i = 0; i < 4; i++) {
-                    x0 = std::min(x0, q[i].x); x1 = std::max(x1, q[i].x);
-                    y0 = std::min(y0, q[i].y); y1 = std::max(y1, q[i].y);
-                }
-                if ((x1 - x0) > 0.94f * small.w && (y1 - y0) > 0.94f * small.h) continue;
-                float sc = quadScore(q, imgArea, gradS, small.w, small.h, scaleS);
-                if (qwDebug()) fprintf(stderr, "   cand area=%.2f%% score=%.3f\n",
-                                       c.area * 100.0 / imgArea, sc);
-                if (sc > bestScore) {
-                    bestScore = sc;
-                    for (int i = 0; i < 4; i++) best[i] = q[i];
-                    found = true;
-                }
-            }
+            for (int ci = 0; ci < nc; ci++) consider(cands[ci]);
+        }
+    }
+    // Line pass: long straight edges of the picture, paired into quadrilaterals. Works
+    // where brightness-based masks fail, e.g. white paper on a white desk.
+    {
+        std::vector<Pt> pool;
+        for (int y = 0; y < small.h; y++)
+            for (int x = (y & 1); x < small.w; x += 2)
+                if (edgeSmall[(size_t)y * small.w + x]) pool.push_back(Pt{(float)x, (float)y});
+        float diag = sqrtf((float)small.w * small.w + (float)small.h * small.h);
+        std::vector<QwLine> lines = ransacLines(edgeSmall, small.w, small.h, pool, 2400, 22,
+                                                diag * 0.28f);
+        std::vector<std::array<Pt, 4>> quads;
+        linesToQuads(lines, diag, &quads);
+        if (qwDebug()) fprintf(stderr, "[line pass] %zu edge px, %zu lines, %zu quads\n",
+                               pool.size(), lines.size(), quads.size());
+        for (auto& qq : quads) {
+            Pt q[4] = {qq[0], qq[1], qq[2], qq[3]};
+            bool sane = true;
+            for (int i = 0; i < 4 && sane; i++)
+                if (!(q[i].x > -20 && q[i].y > -20 && q[i].x < small.w + 20 && q[i].y < small.h + 20))
+                    sane = false;
+            if (sane) consider(q);
         }
     }
     if (qwDebug()) fprintf(stderr, "best coarse score %.3f\n", bestScore);

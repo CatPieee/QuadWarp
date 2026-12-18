@@ -55,6 +55,16 @@ if(APPLE)
         ${COREGRAPHICS_LIBRARY} ${UTI_LIBRARY})
 endif()
 
+# ---- detection benchmark (all platforms) ----
+add_executable(qw_eval tests/qw_eval.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
+target_include_directories(qw_eval PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(qw_eval PRIVATE ${QW_MSVC_FLAGS})
+if(APPLE)
+    target_link_libraries(qw_eval PRIVATE
+        ${FOUNDATION_LIBRARY} ${IMAGEIO_LIBRARY}
+        ${COREGRAPHICS_LIBRARY} ${UTI_LIBRARY})
+endif()
+
 # ---- macOS GUI ----
 if(APPLE AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp MACOSX_BUNDLE

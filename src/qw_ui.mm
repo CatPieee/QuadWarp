@@ -22,6 +22,15 @@ static double nowSec(void) {
 }
 
 // Palette entry (0xAARRGGBB, same encoding as the draw commands) -> NSColor.
+// Readable text on an arbitrary background: the list sits on the window colour,
+// which is light in the light theme and near-black in the dark one.
+static NSColor* TEXT_ON(uint32_t bg) {
+    const double lum = 0.2126 * ((bg >> 16) & 0xFF) + 0.7152 * ((bg >> 8) & 0xFF) +
+                       0.0722 * (bg & 0xFF);
+    return lum > 150 ? [NSColor colorWithSRGBRed:0.12 green:0.12 blue:0.13 alpha:1]
+                     : [NSColor colorWithSRGBRed:0.88 green:0.88 blue:0.90 alpha:1];
+}
+
 static NSColor* COL(uint32_t c) {
     return [NSColor colorWithSRGBRed:((c >> 16) & 0xFF) / 255.0
                                green:((c >> 8) & 0xFF) / 255.0
@@ -1624,7 +1633,7 @@ static BOOL systemPrefersDark(void) {
     NSString* name = _files[(NSUInteger)row].lastPathComponent;
     tf.stringValue = done ? [NSString stringWithFormat:@"✓ %@", name] : name;
     // the list sits on the window background, not on the dark canvas
-    tf.textColor = done ? COL(qwColors().muted) : COL(qwColors().btnText);
+    tf.textColor = done ? COL(qwColors().muted) : TEXT_ON(qwColors().appBg);
     return cell;
 }
 

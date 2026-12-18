@@ -49,6 +49,9 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - Documents, invoices, whiteboards, monitors — anything with four corners
 - No moiré on printed halftones: output is 4× supersampled and then area-averaged down
 - Built-in detection: on load it looks for the most paper-like quadrilateral; above 90% confidence it is usually good to go as-is
+- Fine tuning that actually lands on the line: draggable magnifier, arrow keys nudge a corner one pixel at a time, `Cmd/Ctrl+Z` undoes
+- Copy the result straight to the clipboard, or let it save next to the source
+- Remembers theme, language, output ratio, last folder and the magnifier spot between launches
 
 | | |
 | --- | --- |

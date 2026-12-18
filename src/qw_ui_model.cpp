@@ -11,6 +11,8 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+
 // 程序内部一律用 UTF-8 字符串表示路径。std::filesystem 在 Windows 上按系统
 // 本地代码页解释窄字符串，中文名会变乱码，所以进出一律走 u8path / u8string。
 fs::path pathFromUtf8(const std::string& s) { return fs::u8path(s); }

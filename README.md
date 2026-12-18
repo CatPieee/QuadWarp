@@ -1,55 +1,57 @@
-# 四点校正 QuadWarp · macOS
+# QuadWarp · macOS
 
-> 拍歪的照片，在四个角上点四下，直接拉成正的矩形。原生 macOS 小工具，整个 App 不到 1 MB。
+> Click four corners on a skewed photo, get a straight rectangle back. A native macOS app under 1 MB.
 
-## 效果
+**English** | [中文](README.中文.md)
 
-左：斜拍的原图（2600×2000）。右：点四个角之后的结果（1787×2527，A4 竖版比例，原分辨率重采样）。
+## Demo
+
+Left: the source photo (2600×2000). Right: what you get after clicking its four corners (1787×2527 at A4 portrait ratio, resampled from the full-resolution original).
 
 <table>
 <tr>
-<td align="center"><img src="examples/before.jpg" width="420" alt="斜拍原图"><br><sub>原图</sub></td>
-<td align="center"><img src="examples/after.jpg" width="420" alt="校正结果"><br><sub>校正后</sub></td>
+<td align="center"><img src="examples/before.jpg" width="420" alt="Photo shot at an angle"><br><sub>before</sub></td>
+<td align="center"><img src="examples/after.jpg" width="420" alt="Rectified result"><br><sub>after</sub></td>
 </tr>
 </table>
 
-界面长这样：四个点落在纸的四角，右侧是实时预览，状态栏报识别把握。
+The interface: four handles snapped to the paper corners, live preview on the right, confidence score in the status bar.
 
-<img src="examples/screenshot.png" width="760" alt="主界面">
+<img src="examples/screenshot.png" width="760" alt="Main window">
 
-## 这是什么
+## What it does
 
-把一张斜着拍的白纸、屏幕、名片、书页，用鼠标在四个角上点四下，程序做透视变换（不是仿射）把它拉成正矩形，原分辨率输出 PNG / JPG。
+Load a photo of a page, a screen, a business card or a receipt that was shot at an angle, click its four corners, and the app applies a projective transform to turn that quadrilateral into a proper rectangle — at the original resolution, saved as PNG or JPEG.
 
-- 拍文档、拍发票、拍白板、拍屏幕都能用
-- 印刷品网点也不会出摩尔纹（缩小输出时 4× 超采样再面积降采样）
-- 带智能识别：载入时自动找最像"一整张纸"的四边形，把握 90% 以上基本可以直接用
+- Documents, invoices, whiteboards, monitors — anything with four corners
+- No moiré on printed halftones: output is 4× supersampled and then area-averaged down
+- Built-in detection: on load it looks for the most paper-like quadrilateral; above 90% confidence it is usually good to go as-is
 
 | | |
 | --- | --- |
-| App 体积 | 约 1 MB（可执行文件 460 KB，arm64 + x86_64 通用） |
-| 启动到窗口出现 | 约 0.4 秒 |
-| 一次变换（2600×2000 → 1785×2524） | 约 60 ms |
-| 智能识别（2600×2000） | 约 0.3 秒 |
-| 第三方依赖 | **无** |
+| App size | ~1 MB (460 KB binary, universal arm64 + x86_64) |
+| Launch to window | ~0.4 s |
+| Warp, 2600×2000 → 1785×2524 | ~60 ms |
+| Corner detection, 2600×2000 | ~0.3 s |
+| Third-party dependencies | **none** |
 
-不打包 Python、不用 Qt、不用 OpenCV，只调 macOS 自带的 Cocoa / ImageIO / CoreGraphics。同一套功能如果走 PyQt + OpenCV 打包，体积是 144 MB。
+No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa, ImageIO, CoreGraphics. The same feature set bundled with PyQt + OpenCV weighs 144 MB.
 
-## 用法
+The UI and in-code comments are in Chinese; the app is called 四点校正 ("four-point correction") in the Dock.
 
-1. 打开图片：`⌘O`、把文件拖进窗口，或 `⌘V` 粘贴剪贴板里的图
-2. 在四个角上点四下，顺序随便（程序自己判断谁在左上）
-3. `回车` 变正，弹出结果窗口，保存为 `原图名_校正.png`
+## Usage
 
-`⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
+1. Load an image: `⌘O`, drag a file onto the window, or `⌘V` to paste from the clipboard
+2. Click the four corners — order does not matter, the app figures out which one is top-left
+3. Hit `Return` to warp; the result window saves it as `<original-name>_校正.png`
 
-详细说明见 [`docs/使用说明.md`](docs/使用说明.md)。
+`⌘I` re-runs detection, `⌘N` starts a new task, `R` clears the points, arrow keys nudge the selected point, right-click deletes one.
 
-## 编译
+Full manual (Chinese): [`docs/使用说明.md`](docs/使用说明.md).
 
-需要 macOS 11+ 与 Xcode 命令行工具（`clang++`），不需要安装任何第三方库。
+## Build
 
-用 CMake（推荐）：
+Requires macOS 11+ and the Xcode command line tools (`clang++`). Nothing else to install.
 
 ```bash
 cmake -S . -B build
@@ -57,47 +59,47 @@ cmake --build build -j
 open build/QuadWarp.app
 ```
 
-产物是 `build/QuadWarp.app`（通用二进制 arm64 + x86_64，自动 ad-hoc 签名，双击即用）。
-算法回归测试：
+The product is `build/QuadWarp.app` — universal binary, ad-hoc signed, ready to double-click.
+Algorithm regression test:
 
 ```bash
 ctest --test-dir build --output-on-failure
 ```
 
-或者用仓库里的一键脚本（产物是中文名的 `四点校正-原生版.app`，放在项目根目录）：
+There is also a dependency-free script that assembles the app in the repository root under its Chinese name:
 
 ```bash
 bash scripts/build.sh
 ```
 
-## 目录结构
+## Project layout
 
 ```
-CMakeLists.txt           构建脚本：通用二进制、图标、Info.plist、ad-hoc 签名、ctest
-include/qw_core.h        算法接口
-include/qw_io.h          图像读写接口
-src/qw_core.cpp          算法核心，纯 C++：四点排序、单应矩阵、透视变换、智能识别
-src/qw_io.mm             图像读写：ImageIO 解码（HEIC/TIFF/WebP，按 EXIF 转正）、PNG/JPEG 编码
-src/qw_ui.mm             AppKit 界面：画布、工具条、实时预览、结果窗口、快捷键
-tests/qw_test.mm         算法回归测试
-resources/AppIcon.icns   图标
-resources/Info.plist.in  App 的 Info.plist 模板
-scripts/build.sh         一键编译打包脚本（不装 CMake 也能用）
-docs/使用说明.md          给用户看的用法说明
-docs/实现说明.md          架构、算法细节、测试与调试开关
-examples/                一张输入样张、它的校正结果、一张界面截图
+CMakeLists.txt           build: universal binary, icon, Info.plist, ad-hoc signing, ctest
+include/qw_core.h        algorithm interface
+include/qw_io.h          image I/O interface
+src/qw_core.cpp          core algorithm, plain C++: point ordering, homography, warp, detection
+src/qw_io.mm             image I/O: ImageIO decode (HEIC/TIFF/WebP, EXIF orientation), PNG/JPEG encode
+src/qw_ui.mm             AppKit UI: canvas, toolbar, live preview, result window, shortcuts
+tests/qw_test.mm         algorithm regression test
+resources/AppIcon.icns   app icon
+resources/Info.plist.in  Info.plist template
+scripts/build.sh         one-shot build script (works without CMake)
+docs/使用说明.md          user manual (Chinese)
+docs/实现说明.md          architecture, algorithm details, tests, debug switches (Chinese)
+examples/                a sample input, its output, a UI screenshot
 ```
 
-算法说明、实现细节、调试开关见 [`docs/实现说明.md`](docs/实现说明.md)。
+Architecture notes and debug switches: [`docs/实现说明.md`](docs/实现说明.md).
 
-## 智能识别怎么做的
+## How detection works
 
-1. **找候选**：5 组掩膜（两组滞后阈值边缘、高斯窗口自适应阈值、Otsu 及反相），连通域填充取闭合区域，凸包后给两种四边形候选（逐次删最钝顶点、最小面积外接矩形）
-2. **打分**：边缘梯度支持度 0.45 + 面积 0.25 + 矩形贴合度 0.17 + 直角程度 0.13
-3. **精修**：四条边沿法线找梯度峰值，每条边 40 个点做 Huber 加权拟合，四线求交得到角点
+1. **Candidates** — five edge masks (two hysteresis-threshold pairs, Gaussian-window adaptive threshold, Otsu and its inverse) are hole-filled per connected region; each hull yields two quads: one from collapsing the dullest vertex, one from the minimum-area rotated rectangle
+2. **Scoring** — edge-gradient support 0.45 + area ratio 0.25 + rectangular fit 0.17 + right-angle score 0.13
+3. **Refinement** — for each side, sample gradient peaks along the normal, fit a line through 40 points with Huber weighting, then intersect the four lines
 
-把握低于 0.4 时直接清空点位让人手点，不硬给一个错的框。
+Below 0.4 confidence the points are cleared instead of guessing, so you start from a clean slate.
 
-## 许可证
+## License
 
-[MIT](LICENSE)。
+[MIT](LICENSE).

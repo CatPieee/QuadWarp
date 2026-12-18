@@ -1,0 +1,81 @@
+name: release
+
+# 打一个 v 开头的 tag（例如 v1.0.0）就自动编译三个平台并把成品挂到 Release 上，
+# 普通人点一下就能下载，不需要 Git、不需要编译。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS app (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app and package dmg
+        run: bash scripts/make_dmg.sh
+
+      - name: Upload dmg
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+
+  linux:
+    name: Linux CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j 4
+
+      - name: Smoke test
+        run: ./build/qwctl detect examples/before.jpg
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp build/qwctl dist/
+          cp docs/platforms.md dist/README-platforms.md
+          cd dist && tar czf quadwarp-linux-x86_64.tar.gz qwctl README-platforms.md
+
+      - name: Upload tarball
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.tar.gz
+
+  windows:
+    name: Windows CLI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Smoke test
+        run: .\build\Release\qwctl.exe detect examples\before.jpg
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\Release\qwctl.exe dist\
+          Copy-Item docs\platforms.md dist\README-platforms.md
+          Compress-Archive -Path dist\qwctl.exe, dist\README-platforms.md -DestinationPath dist\quadwarp-windows-x64.zip
+
+      - name: Upload zip
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip

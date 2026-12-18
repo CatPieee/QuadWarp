@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "qw_io.h"
 #include "qw_ui_model.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"

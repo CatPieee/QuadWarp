@@ -10,7 +10,7 @@ No Git, no compiler, no terminal — just pick your file:
 
 | Platform | File | Then |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.1.1-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
+| **macOS 11+** | `QuadWarp-1.2.0-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | Command line only — see [platforms](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Command line only — see [platforms](docs/platforms.md) |
 
@@ -224,13 +224,13 @@ There is also a dependency-free script that assembles the app in the repository 
 
 ```bash
 bash scripts/build.sh
-bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.1.1-macOS.dmg
+bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.2.0-macOS.dmg
 ```
 
 Publishing a download for end users needs no local machine: push a tag and CI builds the `.dmg`, the Windows `.zip` and the Linux tarball and attaches them to a GitHub Release.
 
 ```bash
-git tag v1.1.1 && git push origin v1.1.1
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
 ## Project layout

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(QuadWarp VERSION 1.1.1 LANGUAGES CXX)
+project(QuadWarp VERSION 1.2.0 LANGUAGES CXX)
 
 # Each platform uses the APIs its OS already ships; no third-party runtime anywhere:
 #   macOS   AppKit + ImageIO

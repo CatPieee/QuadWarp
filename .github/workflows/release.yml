@@ -29,13 +29,15 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.0.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
             Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
             The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
+
+            Light and dark themes follow the system appearance and flip live; the button next to the language switch cycles Auto / Light / Dark, and `--theme dark` pins one.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -80,13 +82,15 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.0.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
             Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
             The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
+
+            Light and dark themes follow the system appearance and flip live; the button next to the language switch cycles Auto / Light / Dark, and `--theme dark` pins one.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -130,13 +134,15 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.0.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.0.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
             Click the four corners of a skewed photo, press Return, get a straight rectangle back. `qwctl` is the command line version, handy for batch runs and scripts.
 
             The interface comes in English and Chinese: switch it with the button at the right end of the toolbar, or start with `--lang en` / `--lang zh`.
+
+            Light and dark themes follow the system appearance and flip live; the button next to the language switch cycles Auto / Light / Dark, and `--theme dark` pins one.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.

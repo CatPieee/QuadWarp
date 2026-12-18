@@ -17,6 +17,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -26,6 +27,8 @@
 #include "qw_ui_model.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
+#include "qw_prefs.h"
+#include "qw_cli.h"
 
 namespace {
 
@@ -479,6 +482,10 @@ int mapKey(WPARAM vk) {
         case 'O': return QW_KEY_O;
         case 'V': return QW_KEY_V;
         case 'I': return QW_KEY_I;
+        case VK_LEFT: return QW_KEY_LEFT;
+        case VK_RIGHT: return QW_KEY_RIGHT;
+        case VK_UP: return QW_KEY_UP;
+        case VK_DOWN: return QW_KEY_DOWN;
         default: return QW_KEY_NONE;
     }
 }
@@ -490,6 +497,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_ERASEBKGND:
             return 1;
+        case WM_EXITSIZEMOVE: {
+            RECT r;
+            if (GetClientRect(hwnd, &r)) {
+                qwPrefSetInt("win.w", (int)(r.right - r.left));
+                qwPrefSetInt("win.h", (int)(r.bottom - r.top));
+                qwPrefFlush();
+            }
+            return 0;
+        }
         case WM_SETTINGCHANGE:
             // The user flipped the Windows theme: re-read it and repaint either way.
             if (!lp || !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet")) {
@@ -558,7 +574,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             int k = mapKey(wp);
             if (k) {
-                gUi->key(k, ctrl);
+                const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                gUi->key(k, shift);
                 requestRedraw();
             }
             return 0;
@@ -648,7 +665,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     wc.hIcon = LoadIconW(inst, L"APPICON");
     RegisterClassExW(&wc);
 
-    RECT rc = {0, 0, 1240, 840};
+    // The window comes back the size it was left, within sane limits
+    RECT rc = {0, 0, qwPrefGetInt("win.w", 1240), qwPrefGetInt("win.h", 840)};
+    rc.right = std::max<LONG>(rc.right, 900);
+    rc.bottom = std::max<LONG>(rc.bottom, 600);
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     // Remembered settings first, then the command line overrides them, then the
     // system language fills in when the user never picked one

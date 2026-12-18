@@ -35,6 +35,8 @@ const Entry kTable[] = {
     {"Language", "语言"},
     {"Magnifier moved; it stays there", "放大镜已移动，位置会记住"},
     {"%lu of %lu done", "%lu / %lu 已完成"},
+    {"Copy image", "复制图片"},
+    {"Copied to the clipboard", "已复制到剪贴板"},
     {"Loupe moved; double-click it to put it back", "放大镜已移动，双击可复位"},
     {"Loupe back in the corner", "放大镜已回到右下角"},
     {"Theme", "主题"},

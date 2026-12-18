@@ -23,6 +23,8 @@
 #include "qw_ui_model.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
+#include "qw_prefs.h"
+#include "qw_cli.h"
 
 namespace {
 
@@ -310,6 +312,10 @@ int mapKey(KeySym ks) {
         case XK_o: case XK_O: return QW_KEY_O;
         case XK_v: case XK_V: return QW_KEY_V;
         case XK_i: case XK_I: return QW_KEY_I;
+        case XK_Left: return QW_KEY_LEFT;
+        case XK_Right: return QW_KEY_RIGHT;
+        case XK_Up: return QW_KEY_UP;
+        case XK_Down: return QW_KEY_DOWN;
         default: return QW_KEY_NONE;
     }
 }
@@ -352,7 +358,9 @@ int main(int argc, char** argv) {
     swa.background_pixel = 0xFF232326u;
     swa.event_mask = ExposureMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
                      PointerMotionMask | KeyPressMask | FocusChangeMask;
-    g.win = XCreateWindow(g.dpy, RootWindow(g.dpy, g.screen), 60, 60, 1240, 840, 0,
+    const int winW = std::max(900, qwPrefGetInt("win.w", 1240));
+    const int winH = std::max(600, qwPrefGetInt("win.h", 840));
+    g.win = XCreateWindow(g.dpy, RootWindow(g.dpy, g.screen), 60, 60, winW, winH, 0,
                           CopyFromParent, InputOutput, CopyFromParent,
                           CWBackPixel | CWEventMask, &swa);
     qwThemeLoadSaved();
@@ -406,6 +414,8 @@ int main(int argc, char** argv) {
                 case ConfigureNotify: {
                     int nw = ev.xconfigure.width, nh = ev.xconfigure.height;
                     if (nw > 0 && nh > 0) {
+                        qwPrefSetInt("win.w", nw);
+                        qwPrefSetInt("win.h", nh);
                         resizeFb(g, nw, nh);
                         ui.resize(nw, nh);
                         std::vector<QwCmd> cmds;
@@ -447,7 +457,8 @@ int main(int argc, char** argv) {
                         break;
                     }
                     int k = mapKey(ks);
-                    if (k) ui.key(k, ctrl);
+                    const bool shift = (ev.xkey.state & ShiftMask) != 0;
+                    if (k) ui.key(k, shift);
                     break;
                 }
                 case ClientMessage:

@@ -676,6 +676,7 @@ static const CGFloat kLoupeMargin = 14;
     NSString* _dir;
     int _format;
     void (^_onSaved)(NSString*);
+    NSButton *_btnCopy, *_btnSave, *_btnClose;
 }
 - (instancetype)initWithImg:(const Img&)rgb
                        base:(NSString*)base
@@ -716,13 +717,13 @@ static const CGFloat kLoupeMargin = 14;
     _info.frame = NSMakeRect(16, 14, 220, 20);
     [_bar addSubview:_info];
 
-    NSButton* save = mkButton(TL("Save…"), self, @selector(save:));
-    save.keyEquivalent = @"\r";
-    save.frame = NSMakeRect(760 - 16 - 90 - 8 - 80, 10, 90, 26);
-    [_bar addSubview:save];
-    NSButton* close = mkButton(TL("Close"), self, @selector(close:));
-    close.frame = NSMakeRect(760 - 16 - 80, 10, 80, 26);
-    [_bar addSubview:close];
+    _btnCopy = mkButton(TL("Copy image"), self, @selector(copyImage:));
+    [_bar addSubview:_btnCopy];
+    _btnSave = mkButton(TL("Save…"), self, @selector(save:));
+    _btnSave.keyEquivalent = @"\r";
+    [_bar addSubview:_btnSave];
+    _btnClose = mkButton(TL("Close"), self, @selector(close:));
+    [_bar addSubview:_btnClose];
 
     CGImageRef cg = ImgToCGImage(_rgb);
     if (cg) [_view takeImage:cg];
@@ -739,10 +740,9 @@ static const CGFloat kLoupeMargin = 14;
     _bar.frame = NSMakeRect(0, 0, sz.width, 46);
     _bar.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    NSButton* save = _bar.subviews[1];
-    NSButton* close = _bar.subviews[2];
-    save.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80, 10, 90, 26);
-    close.frame = NSMakeRect(sz.width - 16 - 80, 10, 80, 26);
+    _btnClose.frame = NSMakeRect(sz.width - 16 - 80, 10, 80, 26);
+    _btnSave.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80, 10, 90, 26);
+    _btnCopy.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80 - 8 - 110, 10, 110, 26);
 }
 - (void)windowDidResize:(NSNotification*)n { [self layoutSubviews]; }
 - (void)present {
@@ -761,6 +761,29 @@ static const CGFloat kLoupeMargin = 14;
     [_parent endSheet:_win];
     [_win orderOut:nil];
 }
+// Straight into the clipboard, so the result can be dropped into a chat or a document
+- (void)copyImage:(id)sender {
+    CGImageRef cg = ImgToCGImage(_rgb);
+    if (!cg) return;
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
+    NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    CGImageRelease(cg);
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    if (png) [pb setData:png forType:NSPasteboardTypePNG];
+    [pb setData:[rep TIFFRepresentation] forType:NSPasteboardTypeTIFF];
+    [self flash:TL("Copied to the clipboard")];
+}
+
+- (void)flash:(NSString*)msg {
+    _info.stringValue = msg;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                       self->_info.stringValue =
+                           [NSString stringWithFormat:TL("%d × %d px"), self->_rgb.w, self->_rgb.h];
+                   });
+}
+
 - (void)save:(id)sender {
     _panel = [NSSavePanel new];
     NSMutableArray<UTType*>* types = [NSMutableArray array];

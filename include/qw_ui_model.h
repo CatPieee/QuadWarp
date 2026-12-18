@@ -42,7 +42,8 @@ struct QwCmd {
 enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
-    QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I
+    QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I,
+    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN
 };
 
 // ---- requests the back end has to serve ----
@@ -121,6 +122,7 @@ public:
     // Recompute the control rectangles (needed after a label changes width).
     void layout();
 
+    bool nudgePoint(int dx, int dy, int step = 1);   // arrow keys, 1 px (x10 with Shift)
     QwRect loupeRect();      // where the magnifier currently sits (tests and front ends)
     bool loupeVisible() const;
 

@@ -843,15 +843,6 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
 }
 
 void QwUi::wheel(float dy, float x, float y) {
-    if (loupeVisible()) {   // only its grip corner drags, so a corner underneath is still clickable
-        const QwRect lb = loupeRect();
-        if (x >= lb.x && y >= lb.y && x <= lb.x + 26 && y <= lb.y + 26) {
-            _drag = -3;
-            _dragX = x - lb.x;
-            _dragY = y - lb.y;
-            return;
-        }
-    }
     if (sidebarVisible() && _rList.has(x, y)) {
         const float viewH = std::max(26.f, _rList.h - 34.f - 8.f);
         const float maxScroll = std::max(0.f, (float)_list.size() * 26.f - viewH);
@@ -882,7 +873,7 @@ void QwUi::wheel(float dy, float x, float y) {
     _dirty = true;
 }
 
-void QwUi::key(int code, bool) {
+void QwUi::key(int code, bool shift) {
     if (_chOpen) {
         if (code == QW_KEY_ESC) chooserClose();
         else if (code == QW_KEY_ENTER) chooserAccept();
@@ -912,8 +903,26 @@ void QwUi::key(int code, bool) {
         case QW_KEY_O: _req = QW_REQ_OPEN; break;
         case QW_KEY_V: _req = QW_REQ_PASTE; break;
         case QW_KEY_I: detect(); break;
+        case QW_KEY_LEFT:  nudgePoint(-1, 0, shift ? 10 : 1); break;
+        case QW_KEY_RIGHT: nudgePoint(+1, 0, shift ? 10 : 1); break;
+        case QW_KEY_UP:    nudgePoint(0, -1, shift ? 10 : 1); break;
+        case QW_KEY_DOWN:  nudgePoint(0, +1, shift ? 10 : 1); break;
         default: break;
     }
+}
+
+// Arrow keys move the selected corner by single pixels, which is how the last
+// half pixel before Enter gets set.
+bool QwUi::nudgePoint(int dx, int dy, int step) {
+    if (_sel < 0 || _sel >= (int)_pts.size() || !_src.ok()) return false;
+    QwPt p = _pts[_sel];
+    p.x += (float)dx * step;
+    p.y += (float)dy * step;
+    clampPoint(p);
+    _pts[_sel] = p;
+    pointsChanged();
+    _dirty = true;
+    return true;
 }
 
 // ---------------------------------------------------------------- drawing

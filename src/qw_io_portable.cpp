@@ -171,17 +171,18 @@ Img loadImageThumb(const char* path, int maxSide) {
     if (scale >= 1.f) return full;
     const int w = (std::max)(1, (int)lroundf(full.w * scale));
     const int h = (std::max)(1, (int)lroundf(full.h * scale));
-    Img small = resizeArea(full, w, h);       // area average: no aliasing on text
-    if (small.c == 3) return small;
-    Img rgb(small.w, small.h, 3);
-    for (int i = 0; i < small.w * small.h; i++) {
-        const int a = small.c == 4 ? small.px[(size_t)i * 4 + 3] : 255;
+    // "small" is a macro in rpcndr.h, so it cannot name a local on Windows
+    Img thumb = resizeArea(full, w, h);       // area average: no aliasing on text
+    if (thumb.c == 3) return thumb;
+    Img flat(thumb.w, thumb.h, 3);
+    for (int i = 0; i < thumb.w * thumb.h; i++) {
+        const int a = thumb.c == 4 ? thumb.px[(size_t)i * 4 + 3] : 255;
         for (int k = 0; k < 3; k++) {
-            const int v = small.c == 4 ? small.px[(size_t)i * 4 + k] : small.px[(size_t)i];
-            rgb.px[(size_t)i * 3 + k] = (unsigned char)((v * a + 255 * (255 - a)) / 255);
+            const int v = thumb.c == 4 ? thumb.px[(size_t)i * 4 + k] : thumb.px[(size_t)i];
+            flat.px[(size_t)i * 3 + k] = (unsigned char)((v * a + 255 * (255 - a)) / 255);
         }
     }
-    return rgb;
+    return flat;
 }
 
 // What stb can decode and encode here. Anything else falls back to PNG on save.

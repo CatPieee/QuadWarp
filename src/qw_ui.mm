@@ -820,7 +820,7 @@ static const CGFloat kLoupeMargin = 14;
     NSPopUpButton* _popup;
     NSTextField *_fldW, *_fldH, *_status, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
-    NSButton *_btnLang, *_btnTheme;
+    NSButton* _btnTheme;
     NSString* _outBase;
     NSString* _srcPath;     // where the image came from; sets the save format
     NSString* _lastDir;
@@ -965,6 +965,36 @@ static const int kRatioCount = 11;
     [_canvas clearPoints];
     [self doDetect:nil];
     report(_canvas.pointCount == 4, @"Smart detect produced four points again");
+
+    // language lives in the menu bar now, and switching there still retitles everything
+    NSMenuItem* langItem = nil;
+    for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+        for (NSMenuItem* sub in top.submenu.itemArray) {
+            if (sub.submenu && sub.submenu.numberOfItems == 3) {
+                for (NSMenuItem* li in sub.submenu.itemArray)
+                    if (li.action == @selector(menuLanguage:)) { langItem = li; break; }
+            }
+            if (langItem) break;
+        }
+        if (langItem) break;
+    }
+    report(langItem != nil, @"Language submenu is in the menu bar");
+    if (langItem) {
+        const int was = qwLanguage();
+        NSMenuItem* target = langItem;
+        for (NSMenuItem* li in langItem.menu.itemArray)
+            if (li.tag == (was == QW_LANG_ZH ? QW_LANG_EN : QW_LANG_ZH)) target = li;
+        [self menuLanguage:target];
+        report(qwLanguage() != was, @"menu switch changes the language");
+        report(_btnOpen.title.length > 0, @"toolbar is retitled after the switch");
+        for (NSMenuItem* li in NSApp.mainMenu.itemArray) {
+            for (NSMenuItem* sub in li.submenu.itemArray)
+                if (sub.submenu && sub.submenu.numberOfItems == 3)
+                    for (NSMenuItem* x in sub.submenu.itemArray)
+                        if (x.tag == (was == QW_LANG_ZH ? QW_LANG_ZH : QW_LANG_EN)) [self menuLanguage:x];
+        }
+        report(qwLanguage() == was, @"menu puts the language back");
+    }
 
     // the magnifier is a draggable handle
     [_canvas clearPoints];
@@ -1156,6 +1186,25 @@ static const int kRatioCount = 11;
     mi = [viewMenu addItemWithTitle:TL("Previous image") action:@selector(doPrevImage:) keyEquivalent:@"["];
     mi.target = self;
     [viewMenu addItem:[NSMenuItem separatorItem]];
+    NSMenu* langMenu = [[NSMenu alloc] initWithTitle:TL("Language")];
+    struct { int tag; const char* en; const char* zh; } langs[] = {
+        {QW_LANG_AUTO, "Follow system", "跟随系统"},
+        {QW_LANG_EN, "English", "English"},
+        {QW_LANG_ZH, "中文", "中文"},
+    };
+    const int active = qwLanguageIsAuto() ? QW_LANG_AUTO : qwLanguage();
+    for (auto& l : langs) {
+        NSMenuItem* li = [langMenu addItemWithTitle:
+                                  (qwLanguage() == QW_LANG_ZH ? [NSString stringWithUTF8String:l.zh]
+                                                              : [NSString stringWithUTF8String:l.en])
+                                             action:@selector(menuLanguage:)
+                                      keyEquivalent:@""];
+        li.target = self;
+        li.tag = l.tag;
+        li.state = (li.tag == active) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    mi = [viewMenu addItemWithTitle:TL("Language") action:nil keyEquivalent:@""];
+    mi.submenu = langMenu;
     mi = [viewMenu addItemWithTitle:TL("Theme: Auto") action:@selector(menuTheme:) keyEquivalent:@""];
     mi.target = self;
     mi.tag = QW_THEME_AUTO;
@@ -1250,14 +1299,13 @@ static const int kRatioCount = 11;
     _btnFit = mkButton(TL("Fit"), self, @selector(doFit:));
     _chkAuto = mkCheck(TL("Auto-detect on load"), self, @selector(chkChanged:), YES);
     _chkPrev = mkCheck(TL("Live preview"), self, @selector(chkChanged:), YES);
-    _btnLang = mkButton([NSString stringWithUTF8String:qwOtherLanguageLabel()], self, @selector(doLang:));
-    _btnLang.toolTip = TL("Interface language");
+
     _btnTheme = mkButton(TL(qwThemeModeName()), self, @selector(doTheme:));
     _btnTheme.toolTip = TL("Theme: Auto, Light, Dark");
 
     _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, _ratioLabel,
                                               _popup, _wLabel, _fldW, _hLabel, _fldH, _btnWarp,
-                                              _btnDetect, _btnClear, _btnFit, _btnLang,
+                                              _btnDetect, _btnClear, _btnFit,
                                               _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
 
@@ -1399,9 +1447,9 @@ static BOOL systemPrefersDark(void) {
     [self setStatus:(qwThemeMode() == QW_THEME_AUTO ? TL("Auto") : TL(qwThemeModeName()))];
 }
 
-- (void)doLang:(id)sender {
-    qwSetLanguage(qwLanguage() == QW_LANG_ZH ? QW_LANG_EN : QW_LANG_ZH);
-    [self retitle];
+- (void)menuLanguage:(NSMenuItem*)item {
+    qwSetLanguage((int)item.tag);
+    [self retitle];          // retitle rebuilds the menu, so the ticks follow
     [self layoutAll];
 }
 
@@ -1420,7 +1468,6 @@ static BOOL systemPrefersDark(void) {
     _wLabel.stringValue = TL("Width");
     _hLabel.stringValue = TL("Height");
     _prevCap.stringValue = TL("Preview");
-    _btnLang.title = [NSString stringWithUTF8String:qwOtherLanguageLabel()];
     _btnTheme.title = TL(qwThemeModeName());
     const NSInteger keep = _popup.indexOfSelectedItem;
     [_popup removeAllItems];

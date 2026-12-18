@@ -30,6 +30,10 @@ const Entry kTable[] = {
     {"A4 portrait", "A4 竖"},
     {"A4 landscape", "A4 横"},
 
+    // ---- menus ----
+    {"Language", "语言"},
+    {"Theme", "主题"},
+
     // ---- batch list ----
     {"All in folder", "整夹导入"},
     {"No images in that selection", "选中的内容里没有图片"},
@@ -201,6 +205,7 @@ const Entry kTable[] = {
 };
 
 int gLang = QW_LANG_ZH;
+bool gAuto = false;
 
 int detect() {
     const char* v = getenv("LC_ALL");
@@ -216,11 +221,14 @@ int detect() {
 }  // namespace
 
 void qwSetLanguage(int lang) {
+    gAuto = (lang == QW_LANG_AUTO);
     if (lang == QW_LANG_AUTO) lang = detect();
     gLang = (lang == QW_LANG_EN) ? QW_LANG_EN : QW_LANG_ZH;
 }
 
 int qwLanguage() { return gLang; }
+
+bool qwLanguageIsAuto() { return gAuto; }
 
 int qwDetectLanguage() { return detect(); }
 

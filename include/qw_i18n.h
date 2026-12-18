@@ -21,6 +21,7 @@ enum {
 
 void qwSetLanguage(int lang);    // QW_LANG_AUTO detects first
 int qwLanguage();                // active language (QW_LANG_ZH / QW_LANG_EN)
+bool qwLanguageIsAuto();         // true when it was set to follow the system
 int qwDetectLanguage();          // environment only: LANG / LC_ALL / LC_MESSAGES
 
 // English text -> active language (returns the input unchanged when not translated).

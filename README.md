@@ -62,7 +62,10 @@ No Python, no Qt, no OpenCV — only the frameworks that ship with macOS: Cocoa,
 
 ## Languages
 
-English and Chinese, switchable at any time with the button at the right end of the toolbar (`EN` / `中文`) — no restart. The app starts in the language of your system; force one with `QuadWarp --lang en` or `--lang zh`.
+English and Chinese, switchable at any time without a restart — on macOS from the menu bar
+(`View ▸ Language ▸ Follow system / English / 中文`), on Windows and Linux from the button at the
+right end of the toolbar (`EN` / `中文`). The app follows the system language until you pick one;
+`QuadWarp --lang en` or `--lang zh` forces it at launch.
 
 The choice also changes the exported file name: English UI saves `<original-name>_rectified`, Chinese UI saves `<原图名>_校正`, and the extension is the one the source file had. The bundle, the executable and the Dock entry are all called `QuadWarp`.
 

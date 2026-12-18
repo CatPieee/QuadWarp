@@ -11,6 +11,7 @@
 #define _UNICODE
 #endif
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
@@ -316,9 +317,9 @@ void openFileDialog() {
 // 从剪贴板取图（支持别的程序复制的位图，比如截图工具）
 bool clipboardImage(Img& out) {
     if (!OpenClipboard(gWnd)) return false;
-    HANDLE h = GetClipboardData(CF_DIB);
-    if (!h) { CloseClipboard(); return false; }
-    const unsigned char* p = (const unsigned char*)GlobalLock(h);
+    HANDLE hData = GetClipboardData(CF_DIB);
+    if (!hData) { CloseClipboard(); return false; }
+    const unsigned char* p = (const unsigned char*)GlobalLock(hData);
     if (!p) { CloseClipboard(); return false; }
 
     BITMAPINFOHEADER* bih = (BITMAPINFOHEADER*)p;
@@ -361,7 +362,7 @@ bool clipboardImage(Img& out) {
         }
         ok = true;
     }
-    GlobalUnlock(h);
+    GlobalUnlock(hData);
     CloseClipboard();
     return ok;
 }

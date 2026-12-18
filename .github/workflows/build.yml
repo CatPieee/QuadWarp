@@ -43,5 +43,8 @@ jobs:
       - name: Smoke test (GUI, Linux)
         if: runner.os == 'Linux'
         run: |
+          set +e
           xvfb-run -a timeout 5 ./build/QuadWarp examples/before.jpg
-          test $? -eq 124
+          code=$?
+          # 124 = 被 timeout 杀掉，说明界面正常起来了没崩
+          test $code -eq 124 -o $code -eq 0

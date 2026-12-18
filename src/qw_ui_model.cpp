@@ -9,7 +9,46 @@
 #include <cstring>
 #include <filesystem>
 
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#endif
+
 namespace {
+
+namespace fs = std::filesystem;
+
+// 程序内部一律用 UTF-8 字符串表示路径；Windows 上与宽字符互转，
+// 不然中文文件名会按系统本地代码页解释成乱码，导致写出来的名字不对。
+fs::path pathFromUtf8(const std::string& s) {
+#ifdef _WIN32
+    if (s.empty()) return fs::path();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return fs::path();
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    return fs::path(w);
+#else
+    return fs::path(s);
+#endif
+}
+
+std::string pathToUtf8(const fs::path& p) {
+#ifdef _WIN32
+    std::wstring w = p.wstring();
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return std::string();
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+#else
+    return p.string();
+#endif
+}
 
 const uint32_t kBgApp     = 0xFFF2F2F4;
 const uint32_t kHair      = 0xFFD6D6DA;
@@ -130,8 +169,8 @@ void QwUi::clampPoint(QwPt& p) const {
 bool QwUi::loadFile(const char* pathUtf8, std::string& err) {
     Img img = loadImageFile(pathUtf8);
     if (!img.ok()) { err = "读不了这张图（格式不支持或文件损坏）"; return false; }
-    std::filesystem::path p(pathUtf8);
-    std::string base = p.stem().string();
+    fs::path p = pathFromUtf8(pathUtf8);
+    std::string base = pathToUtf8(p.stem());
     setImage(std::move(img), base.empty() ? "图片" : base, pathUtf8);
     return true;
 }
@@ -309,7 +348,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
         if (!fs::exists(target)) break;
     }
 
-    std::string p = target.string();
+    std::string p = pathToUtf8(target);
     if (!saveImageFile(out, p.c_str(), false)) { err = "写文件失败：" + p; return false; }
     savedPath = p;
 
@@ -352,8 +391,8 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
     if (_chOpen) {
         if (_chUp.has(x, y)) {
             namespace fs = std::filesystem;
-            fs::path p(_chDir);
-            std::string up = p.parent_path().string();
+            fs::path p = pathFromUtf8(_chDir);
+            std::string up = pathToUtf8(p.parent_path());
             if (!up.empty()) { _chDir = up; _chSel = -1; chooserRefresh(); }
             return;
         }
@@ -704,8 +743,8 @@ void QwUi::chooserOpen() {
     namespace fs = std::filesystem;
     if (_chDir.empty()) {
         std::error_code ec;
-        fs::path p = _path.empty() ? fs::current_path(ec) : fs::path(_path).parent_path();
-        _chDir = p.empty() ? "." : p.string();
+        fs::path p = _path.empty() ? fs::current_path(ec) : pathFromUtf8(_path).parent_path();
+        _chDir = p.empty() ? "." : pathToUtf8(p);
     }
     _chOpen = true;
     _chSel = -1;
@@ -723,15 +762,15 @@ void QwUi::chooserRefresh() {
     _chName.clear();
     _chDirFlag.clear();
     std::error_code ec;
-    if (!fs::is_directory(_chDir, ec)) {
+    if (!fs::is_directory(pathFromUtf8(_chDir), ec)) {
         // 目录没了就退回上一级或当前目录
-        fs::path p(_chDir);
-        _chDir = p.parent_path().empty() ? "." : p.parent_path().string();
+        fs::path p = pathFromUtf8(_chDir);
+        _chDir = p.parent_path().empty() ? "." : pathToUtf8(p.parent_path());
     }
     std::vector<std::pair<std::string, bool>> items;
-    fs::directory_iterator it(_chDir, fs::directory_options::skip_permission_denied, ec), end;
+    fs::directory_iterator it(pathFromUtf8(_chDir), fs::directory_options::skip_permission_denied, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
-        std::string name = it->path().filename().string();
+        std::string name = pathToUtf8(it->path().filename());
         if (name.empty() || name[0] == '.') continue;
         bool isDir = it->is_directory(ec);
         if (!isDir && !isImageName(name)) continue;
@@ -755,7 +794,7 @@ void QwUi::chooserAccept() {
     if (_chSel < 0 || _chSel >= (int)_chName.size() || _chDirFlag[_chSel]) return;
     std::string full = _chDir + "/" + _chName[_chSel];
     std::error_code ec;
-    if (!std::filesystem::exists(full, ec)) {
+    if (!fs::exists(pathFromUtf8(full), ec)) {
         note("这个文件已经不在了，列表已刷新");
         chooserRefresh();
         return;

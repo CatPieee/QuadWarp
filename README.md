@@ -93,7 +93,8 @@ window on any platform.
 - **Progress is remembered.** The app keeps a small ledger in its settings folder and, on top of
   that, counts any `<name>_rectified` / `<name>_校正` file next to a source as done. Reopen the same
   folder next week and the finished pages are still ticked, the list starts on the first one left
-  to do, and deleting a result puts that page back in the queue
+  to do, and deleting a result puts that page back in the queue. Folder scans skip those result
+  files themselves, so a finished folder never lists its own output as new work
 - `⌘]` / `⌘[` (macOS) or `Ctrl+→` / `Ctrl+←` (Windows, Linux) step through the list by hand
 - Every row carries a square thumbnail, the file name, and either its place in the queue or a
   green tick; the bar at the top of the list fills up as the batch gets done. Thumbnails are

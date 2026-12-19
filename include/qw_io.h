@@ -31,6 +31,11 @@ enum QwFormat {
 // their images (one level, name order), duplicates are dropped, input order is kept.
 bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out);
 
+// Does this file name look like something QuadWarp wrote ("page_rectified.png",
+// "page_校正2.jpg")? Folder scans skip those so a finished batch never lists its own
+// results as work left to do.
+bool qwLooksLikeOutput(const char* path);
+
 // Extension (no dot) -> format, case-insensitive; QW_FMT_UNKNOWN when the name has none.
 int qwFormatFromPath(const char* path);
 // Format -> canonical extension ("png", "jpg", ...), "" for unknown.

@@ -81,6 +81,26 @@ int qwSaveFormatFor(const char* sourcePath) {
     return QW_FMT_PNG;
 }
 
+bool qwLooksLikeOutput(const char* path) {
+    std::string name(path ? path : "");
+    const size_t slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    const size_t dot = name.rfind('.');
+    const std::string stem = (dot == std::string::npos) ? name : name.substr(0, dot);
+    static const char* kSuffix[] = {"_rectified", "_校正"};
+    for (const char* suf : kSuffix) {
+        const std::string len(suf);
+        size_t at = stem.rfind(suf);
+        if (at == std::string::npos) continue;
+        if (at + len.size() != stem.size() &&
+            stem.find_first_not_of("0123456789", at + len.size()) != std::string::npos)
+            continue;
+        if (at == 0) continue;                       // "_rectified.png" alone is not ours
+        return true;
+    }
+    return false;
+}
+
 bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out) {
     namespace fs = std::filesystem;
     std::vector<std::string> result;
@@ -94,7 +114,9 @@ bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::st
                 std::error_code ec2;
                 if (it->is_directory(ec2)) continue;
                 const std::string name = it->path().u8string();
-                if (qwFormatFromPath(name.c_str()) != QW_FMT_UNKNOWN) found.push_back(name);
+                if (qwFormatFromPath(name.c_str()) == QW_FMT_UNKNOWN) continue;
+                if (qwLooksLikeOutput(name.c_str())) continue;   // our own results
+                found.push_back(name);
             }
             std::sort(found.begin(), found.end());
             result.insert(result.end(), found.begin(), found.end());

@@ -266,6 +266,7 @@ bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
         if (it->is_directory(ec2)) continue;
         const std::string name = pathToUtf8(it->path());
         if (!isImageName(name)) continue;
+        if (qwLooksLikeOutput(name.c_str())) continue;   // our own results are not work to do
         found.push_back(name);
     }
     if (found.empty()) { err = T("That folder has no images"); return false; }

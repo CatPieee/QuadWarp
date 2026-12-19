@@ -29,7 +29,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.2.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.3.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -39,7 +39,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.2.1: the batch list on the left shows a thumbnail, the file name and a green tick per row, with a progress bar over the list, and it now looks right in light mode on Windows and Linux too. Thumbnails are decoded in the background, two per tick, for the rows on screen only. Fixes since 1.2.0: empty thumbnails and light-on-light text in the Windows/Linux list, and folders passed on the Linux command line.
+            New in 1.3.0: Cmd+C / Ctrl+C copies the warped result straight to the clipboard, and Esc closes the result window without saving. Also in this build: the batch list with a thumbnail, file name, green tick and progress bar per row, smart detect with Canny edges and RANSAC lines, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -84,7 +84,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.2.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.3.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -94,7 +94,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.2.1: the batch list on the left shows a thumbnail, the file name and a green tick per row, with a progress bar over the list, and it now looks right in light mode on Windows and Linux too. Thumbnails are decoded in the background, two per tick, for the rows on screen only. Fixes since 1.2.0: empty thumbnails and light-on-light text in the Windows/Linux list, and folders passed on the Linux command line.
+            New in 1.3.0: Cmd+C / Ctrl+C copies the warped result straight to the clipboard, and Esc closes the result window without saving. Also in this build: the batch list with a thumbnail, file name, green tick and progress bar per row, smart detect with Canny edges and RANSAC lines, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -138,7 +138,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.2.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.3.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -148,7 +148,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.2.1: the batch list on the left shows a thumbnail, the file name and a green tick per row, with a progress bar over the list, and it now looks right in light mode on Windows and Linux too. Thumbnails are decoded in the background, two per tick, for the rows on screen only. Fixes since 1.2.0: empty thumbnails and light-on-light text in the Windows/Linux list, and folders passed on the Linux command line.
+            New in 1.3.0: Cmd+C / Ctrl+C copies the warped result straight to the clipboard, and Esc closes the result window without saving. Also in this build: the batch list with a thumbnail, file name, green tick and progress bar per row, smart detect with Canny edges and RANSAC lines, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.

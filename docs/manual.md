@@ -127,6 +127,9 @@ drifts, which is what the fine-tuning is for.
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
 | Warp | Return |
+| Save the result (result window) | Return |
+| Copy the result image (result window) | Cmd+C (Ctrl+C) |
+| Leave the result window without saving | Esc |
 
 A loupe sits in the bottom-right corner, showing ±9 pixels around the cursor so corners
 are easy to hit.

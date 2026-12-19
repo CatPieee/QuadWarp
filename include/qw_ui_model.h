@@ -106,6 +106,11 @@ public:
     void suppressNextClick() { _suppressClick = true; }
 
     void note(const std::string& s) { setStatus(s); }
+
+    // The last successful warp, kept in memory so a front end can hand it to the
+    // clipboard without going back to the file it just wrote.
+    bool hasResult() const { return _lastOut.ok(); }
+    const Img& lastResult() const { return _lastOut; }
     // Built-in file picker: used where there is no system dialog (Linux);
     // Windows and macOS use the native one instead.
     void chooserOpen();
@@ -162,6 +167,7 @@ private:
     Img _src;              // source image
     Img _prevSrc;          // downscaled source for the preview
     Img _prev;             // preview result
+    Img _lastOut;          // last warped image, for "copy the result"
     std::string _path;     // source path, empty when the image came from the clipboard
     std::string _outBase;  // export name without extension
     std::string _status;

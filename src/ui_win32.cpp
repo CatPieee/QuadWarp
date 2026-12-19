@@ -478,6 +478,55 @@ void pasteFromClipboard() {
     gUi->setImage(std::move(img), name, "");
 }
 
+// Hand the warped image over as a plain DIB, which every Windows app understands
+bool copyImageToClipboard(const Img& im) {
+    if (!im.ok()) return false;
+    const int w = im.w, h = im.h;
+    BITMAPINFOHEADER bih = {};
+    bih.biSize = sizeof bih;
+    bih.biWidth = w;
+    bih.biHeight = h;          // positive: rows go bottom-up
+    bih.biPlanes = 1;
+    bih.biBitCount = 24;
+    bih.biCompression = BI_RGB;
+    const int stride = ((w * 24 + 31) / 32) * 4;
+    const size_t bytes = sizeof(BITMAPINFOHEADER) + (size_t)stride * h;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hMem) return false;
+    unsigned char* p = (unsigned char*)GlobalLock(hMem);
+    if (!p) { GlobalFree(hMem); return false; }
+    memcpy(p, &bih, sizeof bih);
+    unsigned char* bits = p + sizeof(BITMAPINFOHEADER);
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* srow = im.at(0, h - 1 - y);
+        unsigned char* drow = bits + (size_t)y * stride;
+        const int ch = im.c;
+        for (int x = 0; x < w; ++x) {
+            const unsigned char r = srow[x * ch + 0];
+            const unsigned char g = ch >= 3 ? srow[x * ch + 1] : r;
+            const unsigned char b = ch >= 3 ? srow[x * ch + 2] : r;
+            drow[x * 3 + 0] = b;
+            drow[x * 3 + 1] = g;
+            drow[x * 3 + 2] = r;
+        }
+    }
+    GlobalUnlock(hMem);
+    if (!OpenClipboard(gWnd)) { GlobalFree(hMem); return false; }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_DIB, hMem)) { CloseClipboard(); GlobalFree(hMem); return false; }
+    CloseClipboard();          // the clipboard owns hMem now
+    return true;
+}
+
+void copyResult() {
+    if (!gUi->hasResult()) {
+        gUi->note(T("Nothing to copy yet: hit Warp first"));
+        return;
+    }
+    if (copyImageToClipboard(gUi->lastResult())) gUi->note(T("Copied the result to the clipboard"));
+    else gUi->note(T("Could not copy the image"));
+}
+
 int mapKey(WPARAM vk) {
     switch (vk) {
         case VK_RETURN: return QW_KEY_ENTER;
@@ -574,6 +623,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN: {
             if (!gUi) return 0;
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (ctrl && wp == 'C') {                          // copy the warped result
+                copyResult();
+                requestRedraw();
+                return 0;
+            }
             if (ctrl && (wp == VK_RIGHT || wp == VK_LEFT)) {   // step through the batch list
                 std::string err;
                 const bool ok = (wp == VK_RIGHT) ? gUi->selectNext(err) : gUi->selectPrev(err);

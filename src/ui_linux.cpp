@@ -5,6 +5,7 @@
 //   1. translate X11 mouse/keyboard/resize events into the model's events
 //   2. draw the model's commands into a 32-bit software buffer and XPutImage it in one go
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
@@ -39,6 +40,7 @@ struct Gfx {
     std::vector<uint32_t> fb;
     int w = 0, h = 0;
     Atom wmDelete = 0;
+    Atom clipAtom = 0, targetsAtom = 0, pngAtom = 0;
 
     FT_Library ft = nullptr;
     FT_Face face = nullptr;
@@ -239,6 +241,50 @@ void drawText(Gfx& g, float x, float y, const char* s, float size, uint32_t colo
     }
 }
 
+// ---- clipboard out ----
+// X has no clipboard server: the app that copied owns the selection until another one
+// takes it, so the pixels stay here and are served on request while we hold it.
+std::vector<unsigned char> gClipPng;
+
+void copyResult(Gfx& g, QwUi& ui) {
+    if (!ui.hasResult()) {
+        ui.note(T("Nothing to copy yet: hit Warp first"));
+        return;
+    }
+    if (!encodePngToMemory(ui.lastResult(), gClipPng) || gClipPng.empty()) {
+        ui.note(T("Could not copy the image"));
+        return;
+    }
+    XSetSelectionOwner(g.dpy, g.clipAtom, g.win, CurrentTime);
+    if (XGetSelectionOwner(g.dpy, g.clipAtom) != g.win) {
+        ui.note(T("Could not take the clipboard"));
+        return;
+    }
+    ui.note(T("Copied the result to the clipboard"));
+}
+
+void serveSelection(Gfx& g, XSelectionRequestEvent& r) {
+    XSelectionEvent ev = {};
+    ev.type = SelectionNotify;
+    ev.requestor = r.requestor;
+    ev.selection = r.selection;
+    ev.target = r.target;
+    ev.time = r.time;
+    ev.property = r.property;
+    if (r.target == g.targetsAtom) {
+        Atom list[] = {g.pngAtom, g.targetsAtom};
+        XChangeProperty(g.dpy, r.requestor, r.property, XA_ATOM, 32, PropModeReplace,
+                        (unsigned char*)list, 2);
+    } else if (r.target == g.pngAtom && !gClipPng.empty()) {
+        XChangeProperty(g.dpy, r.requestor, r.property, g.pngAtom, 8, PropModeReplace,
+                        gClipPng.data(), (int)gClipPng.size());
+    } else {
+        ev.property = None;   // nothing we can offer for this target
+    }
+    XSendEvent(g.dpy, r.requestor, False, 0, (XEvent*)&ev);
+    XFlush(g.dpy);
+}
+
 // ---- executing draw commands ----
 void render(Gfx& g, const std::vector<QwCmd>& cmds) {
     for (const QwCmd& c : cmds) {
@@ -382,6 +428,9 @@ int main(int argc, char** argv) {
     setTitle(g.dpy, g.win, T("QuadWarp"));
     g.gc = XCreateGC(g.dpy, g.win, 0, nullptr);
     g.wmDelete = XInternAtom(g.dpy, "WM_DELETE_WINDOW", False);
+    g.clipAtom = XInternAtom(g.dpy, "CLIPBOARD", False);
+    g.targetsAtom = XInternAtom(g.dpy, "TARGETS", False);
+    g.pngAtom = XInternAtom(g.dpy, "image/png", False);
     XSetWMProtocols(g.dpy, g.win, &g.wmDelete, 1);
 
     if (!initFont(g)) fprintf(stderr, T("Warning: no usable font found, UI text will be missing\n"));
@@ -462,6 +511,10 @@ int main(int argc, char** argv) {
                 case KeyPress: {
                     KeySym ks = XLookupKeysym(&ev.xkey, 0);
                     bool ctrl = (ev.xkey.state & ControlMask) != 0;
+                    if (ctrl && (ks == XK_c || ks == XK_C)) {          // copy the warped result
+                        copyResult(g, ui);
+                        break;
+                    }
                     if (ctrl && (ks == XK_Right || ks == XK_Left)) {   // step through the batch
                         std::string err;
                         const bool ok = (ks == XK_Right) ? ui.selectNext(err) : ui.selectPrev(err);
@@ -473,6 +526,12 @@ int main(int argc, char** argv) {
                     if (k) ui.key(k, shift);
                     break;
                 }
+                case SelectionRequest:
+                    serveSelection(g, ev.xselectionrequest);
+                    break;
+                case SelectionClear:
+                    gClipPng.clear();   // another app owns the clipboard now
+                    break;
                 case ClientMessage:
                     if ((Atom)ev.xclient.data.l[0] == g.wmDelete) running = false;
                     break;

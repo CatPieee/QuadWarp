@@ -221,6 +221,30 @@ void writeToFile(void* ctx, void* data, int size) {
     if (fwrite(data, 1, (size_t)size, sink->f) != (size_t)size) sink->ok = false;
 }
 
+namespace {
+void writeToMemory(void* ctx, void* data, int size) {
+    auto* out = static_cast<std::vector<unsigned char>*>(ctx);
+    const unsigned char* p = static_cast<const unsigned char*>(data);
+    out->insert(out->end(), p, p + size);
+}
+}  // namespace
+
+bool encodePngToMemory(const Img& img, std::vector<unsigned char>& out) {
+    if (!img.ok()) return false;
+    out.clear();
+    Img flat;
+    const Img* src = &img;
+    if (img.c != 1 && img.c != 3 && img.c != 4) {   // stb wants 1, 3 or 4 channels
+        flat = Img(img.w, img.h, 3);
+        for (size_t i = 0, n = (size_t)img.w * img.h; i < n; i++)
+            for (int k = 0; k < 3; k++) flat.px[i * 3 + k] = img.px[i * img.c + k];
+        src = &flat;
+    }
+    out.reserve((size_t)src->w * src->h / 2 + 1024);
+    return stbi_write_png_to_func(writeToMemory, &out, src->w, src->h, src->c,
+                                  src->px.data(), src->w * src->c) != 0;
+}
+
 bool saveImageFile(const Img& img, const char* path, int quality) {
     if (!img.ok() || !path) return false;
     int fmt = qwFormatFromPath(path);

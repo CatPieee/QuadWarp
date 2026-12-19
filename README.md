@@ -168,8 +168,9 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 `Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, arrow keys nudge the selected corner by one pixel (ten with `Shift`), right-drag pans, wheel zooms.
 
-The result window also has **Copy image**: the warped picture goes straight to the clipboard,
-ready to paste into a chat or a document.
+The result window also has **Copy image** (`⌘C` on macOS, `Ctrl+C` on Windows and Linux): the
+warped picture goes straight to the clipboard, ready to paste into a chat or a document.
+`Esc` closes the window without saving, so you can throw a bad result away and start again.
 
 Everything the app remembers lives in one small text file — theme, language, output ratio,
 last folder and the magnifier spot:

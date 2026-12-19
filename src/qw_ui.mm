@@ -748,11 +748,16 @@ static const CGFloat kLoupeMargin = 14;
     [_bar addSubview:_info];
 
     _btnCopy = mkButton(TL("Copy image"), self, @selector(copyImage:));
+    _btnCopy.keyEquivalent = @"c";            // Cmd+C anywhere in the result window
+    _btnCopy.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     [_bar addSubview:_btnCopy];
     _btnSave = mkButton(TL("Save…"), self, @selector(save:));
     _btnSave.keyEquivalent = @"\r";
     [_bar addSubview:_btnSave];
     _btnClose = mkButton(TL("Close"), self, @selector(close:));
+    _btnClose.keyEquivalent = @"\e";          // Esc leaves without saving
+    _btnCopy.toolTip = @"⌘C";
+    _btnClose.toolTip = @"Esc";
     [_bar addSubview:_btnClose];
 
     CGImageRef cg = ImgToCGImage(_rgb);

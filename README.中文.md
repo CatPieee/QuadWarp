@@ -155,6 +155,8 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 `⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
 
+结果窗口里：`回车` 保存，`⌘C`（Windows/Linux 是 `Ctrl+C`）直接把结果图片复制走，`Esc` 不保存直接关掉。
+
 详细说明见 [`docs/manual.md`](docs/manual.md)。
 
 ## 编译

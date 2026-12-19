@@ -50,6 +50,11 @@ Img loadImageFile(const char* path);
 Img loadImageThumb(const char* path, int maxSide);
 // Format comes from the extension of `path`; quality only matters for lossy formats.
 bool saveImageFile(const Img& img, const char* path, int quality = 95);
+#ifndef __APPLE__
+// PNG bytes in memory, for the clipboard. The macOS back end hands ImageIO the pixels
+// instead, so this exists only where the stb writers do the work.
+bool encodePngToMemory(const Img& img, std::vector<unsigned char>& out);
+#endif
 
 #ifdef __OBJC__
 // Build a CGImage from a 1/3/4-channel buffer (the caller releases it).

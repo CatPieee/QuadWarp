@@ -485,6 +485,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
 
     Img out = warpByQuad(_src, o, ow, oh);
     if (!out.ok()) { err = T("Warp failed"); return false; }
+    _lastOut = out;
 
     namespace fs = std::filesystem;
     fs::path dir;

@@ -35,3 +35,27 @@ Img toGray(const Img& src);
 // Detection: find the quadrilateral that looks most like one sheet or screen.
 // Returns whether one was found; score is the confidence, 0..1.
 bool detectQuad(const Img& rgb, float out[8], float& score, int work = 1000);
+
+// Magnetic snapping. A Harris response map is built once per image; while a corner is
+// dragged the front end asks for the strongest corner inside a small radius and jumps
+// there, so a click never lands two pixels off the real edge intersection.
+struct QwCorners {
+    int w = 0, h = 0;          // map size in cells
+    int step = 1;              // image pixels per cell
+    float peak = 0;            // strongest response, for the relative threshold
+    std::vector<float> r;      // Harris response per cell
+
+    bool ok() const { return w > 2 && h > 2 && r.size() == (size_t)w * h; }
+    float at(int mx, int my) const {
+        mx = mx < 0 ? 0 : (mx >= w ? w - 1 : mx);
+        my = my < 0 ? 0 : (my >= h ? h - 1 : my);
+        return r[(size_t)my * w + mx];
+    }
+};
+
+// Downscale to roughly "work" pixels on the long side, then score every cell.
+void buildCorners(const Img& rgb, QwCorners& out, int work = 1400);
+
+// Strongest corner within "radius" image pixels of (x, y). Returns false when the
+// neighbourhood is flat, so plain sky or paper never grabs the pointer.
+bool snapToCorner(const QwCorners& c, float x, float y, float radius, float& ox, float& oy);

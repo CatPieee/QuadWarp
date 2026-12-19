@@ -10,7 +10,7 @@ No Git, no compiler, no terminal — just pick your file:
 
 | Platform | File | Then |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.3.1-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
+| **macOS 11+** | `QuadWarp-1.4.0-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | Command line only — see [platforms](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Command line only — see [platforms](docs/platforms.md) |
 
@@ -49,6 +49,7 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - Documents, invoices, whiteboards, monitors — anything with four corners
 - No moiré on printed halftones: output is 4× supersampled and then area-averaged down
 - Built-in detection: on load it looks for the most paper-like quadrilateral; above 90% confidence it is usually good to go as-is
+- Magnetic corners: drag or click a point and it jumps onto the nearest strong corner, so the handle lands exactly on the paper edge — toggle it in the toolbar or with `Shift+Cmd+S` (`Ctrl+Shift+S`)
 - Fine tuning that actually lands on the line: draggable magnifier, arrow keys nudge a corner one pixel at a time, `Cmd/Ctrl+Z` undoes
 - Copy the result straight to the clipboard, or let it save next to the source
 - Remembers theme, language, output ratio, last folder and the magnifier spot between launches
@@ -168,6 +169,8 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 `Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, arrow keys nudge the selected corner by one pixel (ten with `Shift`), right-drag pans, wheel zooms.
 
+**Snap** (toolbar, `Shift+Cmd+S`) is on by default: every new point and every dragged point is pulled onto the nearest strong corner within 14 screen pixels. Let go of the toggle when you need to place a point somewhere a corner does not exist.
+
 The result window also has **Copy image** (`⌘C` on macOS, `Ctrl+C` on Windows and Linux): the
 warped picture goes straight to the clipboard, ready to paste into a chat or a document. A soft
 dark toast fades in across the middle of the window to confirm it.
@@ -226,13 +229,13 @@ There is also a dependency-free script that assembles the app in the repository 
 
 ```bash
 bash scripts/build.sh
-bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.3.1-macOS.dmg
+bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.4.0-macOS.dmg
 ```
 
 Publishing a download for end users needs no local machine: push a tag and CI builds the `.dmg`, the Windows `.zip` and the Linux tarball and attaches them to a GitHub Release.
 
 ```bash
-git tag v1.3.1 && git push origin v1.3.0
+git tag v1.4.0 && git push origin v1.4.0
 ```
 
 ## Project layout

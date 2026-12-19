@@ -145,6 +145,7 @@ static NSTextField* mkNumberField(id target) {
 - (NSInteger)pointCount;
 - (const Img*)imagePtr;
 - (void)getQuad:(float[8])out;
+- (void)setSnapOn:(BOOL)on;
 @end
 
 @interface QWCanvas ()
@@ -156,6 +157,8 @@ static NSTextField* mkNumberField(id target) {
 @implementation QWCanvas {
     Img _img;
     CGImageRef _cg;
+    QwCorners _cornerMap;   // magnetic snap targets, rebuilt per image
+    BOOL _snapOn;
     NSMutableArray<NSValue*>* _pts;
     NSInteger _sel;
     CGFloat _scale, _ox, _oy;
@@ -196,10 +199,22 @@ static NSTextField* mkNumberField(id target) {
 - (NSInteger)pointCount { return (NSInteger)_pts.count; }
 - (const Img*)imagePtr { return &_img; }
 
+- (void)setSnapOn:(BOOL)on { _snapOn = on; }
+
+// Corner magnet: 14 points on screen, whatever the zoom, so it feels the same everywhere.
+- (NSPoint)snap:(NSPoint)p {
+    if (!_snapOn || !_cornerMap.ok() || _scale <= 0) return p;
+    float sx = (float)p.x, sy = (float)p.y;
+    if (!snapToCorner(_cornerMap, sx, sy, (float)(14.0 / _scale), sx, sy)) return p;
+    if (fabs(sx - p.x) > 24.0 / _scale || fabs(sy - p.y) > 24.0 / _scale) return p;
+    return NSMakePoint(sx, sy);
+}
+
 - (void)setImage:(const Img&)img {
     _img = img;
     if (_cg) CGImageRelease(_cg);
     _cg = ImgToCGImage(_img);
+    buildCorners(_img, _cornerMap, 1400);   // a few milliseconds, once per image
     [_pts removeAllObjects];
     _sel = -1;
     [self fit];
@@ -207,6 +222,7 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)clearImage {
     _img = Img();
+    _cornerMap = QwCorners();
     if (_cg) CGImageRelease(_cg);
     _cg = NULL;
     [_pts removeAllObjects];
@@ -317,7 +333,7 @@ static NSTextField* mkNumberField(id target) {
         _drag = 1;
         _dragIdx = idx;
     } else if (_pts.count < 4) {
-        NSPoint p = [self toImage:pos];
+        NSPoint p = [self snap:[self toImage:pos]];
         p.x = MIN(MAX(p.x, 0), _img.w - 1);
         p.y = MIN(MAX(p.y, 0), _img.h - 1);
         [_pts addObject:[NSValue valueWithPoint:p]];
@@ -342,7 +358,7 @@ static NSTextField* mkNumberField(id target) {
         _loupeOrg = NSMakePoint(pos.x - _loupeGrab.x, pos.y - _loupeGrab.y);
         [self loupeBox];                    // clamps it inside the canvas
     } else if (_drag == 1) {
-        NSPoint p = [self toImage:pos];
+        NSPoint p = [self snap:[self toImage:pos]];
         p.x = MIN(MAX(p.x, 0), _img.w - 1);
         p.y = MIN(MAX(p.y, 0), _img.h - 1);
         _pts[_dragIdx] = [NSValue valueWithPoint:p];
@@ -1035,7 +1051,7 @@ static const CGFloat kLoupeMargin = 14;
     QWPreviewView* _preview;
     NSTextField* _prevInfo;
     NSTextField* _prevCap;
-    NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit;
+    NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit, *_btnSnap;
     NSPopUpButton* _popup;
     NSTextField *_fldW, *_fldH, *_status, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
@@ -1461,6 +1477,10 @@ static const int kRatioCount = 11;
     mi.target = self;
     mi = [procMenu addItemWithTitle:TL("Smart detect") action:@selector(doDetect:) keyEquivalent:@"i"];
     mi.target = self;
+    mi = [procMenu addItemWithTitle:TL("Magnetic corners") action:@selector(menuSnap:) keyEquivalent:@"S"];
+    mi.target = self;
+    mi.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    mi.state = [self snapOn] ? NSControlStateValueOn : NSControlStateValueOff;
     mi = [procMenu addItemWithTitle:TL("Clear points") action:@selector(doClearPoints:) keyEquivalent:@""];
     mi.target = self;
     procItem.submenu = procMenu;
@@ -1521,6 +1541,8 @@ static const int kRatioCount = 11;
     _btnWarp = mkButton(TL("Warp ▶"), self, @selector(doWarp:));
     _btnDetect = mkButton(TL("Smart detect"), self, @selector(doDetect:));
     _btnDetect.toolTip = TL("⌘I: find the quadrilateral that looks most like a sheet or screen");
+    _btnSnap = mkButton(TL("Snap: On"), self, @selector(doSnap:));
+    _btnSnap.toolTip = TL("Magnetic corners: a dragged point jumps onto the nearest strong corner (⇧⌘S)");
     _btnClear = mkButton(TL("Clear points"), self, @selector(doClearPoints:));
     _btnFit = mkButton(TL("Fit"), self, @selector(doFit:));
     _chkAuto = mkCheck(TL("Auto-detect on load"), self, @selector(chkChanged:), YES);
@@ -1531,7 +1553,7 @@ static const int kRatioCount = 11;
 
     _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, _ratioLabel,
                                               _popup, _wLabel, _fldW, _hLabel, _fldH, _btnWarp,
-                                              _btnDetect, _btnClear, _btnFit,
+                                              _btnDetect, _btnSnap, _btnClear, _btnFit,
                                               _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
 
@@ -1612,6 +1634,7 @@ static const int kRatioCount = 11;
     [root addSubview:_status];
 
     [self followSystemTheme];
+    [self applySnap];              // restore the magnet before the first click
     [self layoutAll];
     [_win makeKeyAndOrderFront:nil];
     [_win makeFirstResponder:_canvas];
@@ -1670,6 +1693,46 @@ static BOOL systemPrefersDark(void) {
     qwSetTheme((int)item.tag);
     [self applyTheme];
     [self buildMenu];   // refresh the tick marks
+}
+
+// Magnetic corners: remembered between launches; the button and the menu mirror each other.
+- (BOOL)snapOn {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    return [d objectForKey:@"SnapOn"] ? [d boolForKey:@"SnapOn"] : YES;
+}
+- (void)applySnap {
+    const BOOL on = [self snapOn];
+    [_canvas setSnapOn:on];
+    NSString* title = on ? TL("Snap: On") : TL("Snap: Off");
+    _btnSnap.title = title;
+    // A plain push button shows no state of its own, so the magnet paints its own bezel: accent
+    // fill with white text while on, stock appearance while off.
+    if (@available(macOS 10.14, *)) {
+        _btnSnap.bezelColor = on ? NSColor.controlAccentColor : nil;
+        if (on) {
+            _btnSnap.attributedTitle = [[NSAttributedString alloc]
+                initWithString:title
+                    attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor,
+                                 NSFontAttributeName : [NSFont systemFontOfSize:12]}];
+        } else {
+            _btnSnap.attributedTitle = nil;
+        }
+    }
+    if (_status) [self layoutAll];   // the title is wider or narrower now
+}
+- (void)doSnap:(id)sender {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    [d setBool:![self snapOn] forKey:@"SnapOn"];
+    [self applySnap];
+    for (NSMenuItem* mi in NSApp.mainMenu.itemArray)
+        for (NSMenuItem* sub in mi.submenu.itemArray)
+            if ([sub.title isEqualToString:TL("Magnetic corners")])
+                sub.state = [self snapOn] ? NSControlStateValueOn : NSControlStateValueOff;
+    [self setStatus:[self snapOn] ? TL("Snap on: corners grab the point")
+                                 : TL("Snap off: points follow the pointer")];
+}
+- (void)menuSnap:(NSMenuItem*)item {
+    [self doSnap:item];
 }
 
 - (void)menuToggle:(NSMenuItem*)item {

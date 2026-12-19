@@ -249,6 +249,30 @@ int main(int argc, char** argv) {
             check(ok && sc > 0.4f, "detectQuad finds a confident quad");
         }
     }
+    // Magnetic corners: a sheet on a dark table, one corner at a known spot. A click a few
+    // pixels off must land back on the corner, and a click on plain paper must not move.
+    {
+        Img page(320, 240, 1);
+        for (int y = 0; y < page.h; y++)
+            for (int x = 0; x < page.w; x++) {
+                const bool in = x >= 60 && x < 260 && y >= 50 && y < 190;
+                page.at(x, y)[0] = in ? 245 : 40;
+            }
+        QwCorners cm;
+        buildCorners(page, cm, 1400);
+        check(cm.ok() && cm.peak > 0.f, "corner map is built");
+
+        float sx = 66.f, sy = 55.f;
+        const bool got = snapToCorner(cm, sx, sy, 14.f, sx, sy);
+        check(got, "a corner is found near the page edge");
+        check(std::fabs(sx - 60.f) <= 2.5f && std::fabs(sy - 50.f) <= 2.5f, "the point lands on the corner");
+
+        float fx = 160.f, fy = 120.f;   // middle of the paper: nothing to grab
+        const float bx = fx, by = fy;
+        snapToCorner(cm, fx, fy, 14.f, fx, fy);
+        check(fx == bx && fy == by, "flat paper does not move the point");
+    }
+
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
     return fails ? 1 : 0;
 }

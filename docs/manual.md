@@ -32,6 +32,11 @@ changes. The button left of the language switch cycles `Auto → Light → Dark`
 View menu carries the same three choices. `--theme dark`, `--theme light` or
 `--theme auto` pins it for one run.
 
+**Snap** (the button after **Detect**) keeps every point on the paper edge: a point you
+click or drag is pulled onto the nearest strong corner within 14 screen pixels. It is on
+by default and remembered between launches; switch it off (`Shift+Cmd+S` / Ctrl+Shift+S)
+when you need a point where no corner exists.
+
 On macOS the two on/off options (**Auto-detect on load**, **Live preview**) sit in the
 View menu; the toolbar keeps the buttons only.
 
@@ -126,6 +131,7 @@ drifts, which is what the fine-tuning is for.
 | Remove a point | right-click it, or select and press Delete |
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
+| Magnetic corners on/off | Shift+Cmd+S (Ctrl+Shift+S) |
 | Warp | Return |
 | Save the result (result window) | Return |
 | Copy the result image (result window) | Cmd+C (Ctrl+C) |

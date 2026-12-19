@@ -45,6 +45,7 @@ const int kRatioCount = 7;
 
 QwUi::QwUi() {
     _ratioIdx = std::min(std::max(qwPrefGetInt("ratio", 0), 0), kRatioCount - 1);
+    _snapOn = qwPrefGetInt("snap", 1) != 0;   // the magnet is on until it gets in the way
 }
 
 // ---------------------------------------------------------------- basics
@@ -93,7 +94,7 @@ void QwUi::layout() {
 
     struct { QwRect* r; const char* label; } btns[] = {
         {&_rOpen, T("Open")}, {&_rPaste, T("Paste")}, {&_rNew, T("New")}, {&_rDetect, T("Detect")},
-        {&_rWarp, T("Warp")}, {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
+        {&_rSnap, T("Snap")}, {&_rWarp, T("Warp")}, {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
     };
     float x = 12, y = 9, hgt = 28;
     for (auto& b : btns) {
@@ -331,6 +332,7 @@ void QwUi::setImage(Img&& img, const std::string& outBase, const std::string& fr
         _prevSrc = _src;
     }
 
+    rebuildCorners();
     char msg[256];
     snprintf(msg, sizeof msg, T("Loaded %d×%d, detecting the four corners…"), _src.w, _src.h);
     setStatus(msg);
@@ -365,6 +367,38 @@ bool QwUi::undo() {
     pointsChanged();
     setStatus(T("Undone"));
     _dirty = true;
+    return true;
+}
+
+// ---- magnetic corners ----
+// The response map costs a few milliseconds on a normal photo and is rebuilt only when
+// the image changes, so dragging stays smooth.
+void QwUi::rebuildCorners() {
+    _corners = QwCorners();
+    if (!_src.ok()) return;
+    buildCorners(_src, _corners, 1400);
+}
+
+void QwUi::setSnap(bool on) {
+    if (_snapOn == on) return;
+    _snapOn = on;
+    qwPrefSetInt("snap", on ? 1 : 0);
+    qwPrefFlush();
+    _dirty = true;
+}
+
+// Pulls a point in image pixels onto the nearest strong corner. The search radius is
+// fixed on screen (14 px) and converted, so the magnet feels the same at any zoom.
+bool QwUi::snapPointToCorner(float& ix, float& iy) const {
+    if (!_snapOn || !_corners.ok()) return false;
+    float s, ox, oy;
+    fitParams(s, ox, oy);
+    if (s <= 0.f) return false;
+    float sx, sy;
+    if (!snapToCorner(_corners, ix, iy, 14.f / s, sx, sy)) return false;
+    if (std::fabs(sx - ix) > 24.f / s || std::fabs(sy - iy) > 24.f / s) return false;
+    ix = sx;
+    iy = sy;
     return true;
 }
 
@@ -547,11 +581,12 @@ void QwUi::mouseMove(float x, float y) {
         else if (_rPaste.has(x, y)) hb = 1;
         else if (_rNew.has(x, y)) hb = 2;
         else if (_rDetect.has(x, y)) hb = 3;
-        else if (_rWarp.has(x, y)) hb = 4;
-        else if (_rClear.has(x, y)) hb = 5;
-        else if (_rFit.has(x, y)) hb = 6;
-        else if (_rRatio.has(x, y)) hb = 7;
-        else if (_rLang.has(x, y)) hb = 8;
+        else if (_rSnap.has(x, y)) hb = 4;
+        else if (_rWarp.has(x, y)) hb = 5;
+        else if (_rClear.has(x, y)) hb = 6;
+        else if (_rFit.has(x, y)) hb = 7;
+        else if (_rRatio.has(x, y)) hb = 8;
+        else if (_rLang.has(x, y)) hb = 9;
     }
     if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
     {
@@ -614,12 +649,13 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         else if (_rPaste.has(x, y)) _pressBtn = 1;
         else if (_rNew.has(x, y)) _pressBtn = 2;
         else if (_rDetect.has(x, y)) _pressBtn = 3;
-        else if (_rWarp.has(x, y)) _pressBtn = 4;
-        else if (_rClear.has(x, y)) _pressBtn = 5;
-        else if (_rFit.has(x, y)) _pressBtn = 6;
-        else if (_rRatio.has(x, y)) _pressBtn = 7;
-        else if (_rLang.has(x, y)) _pressBtn = 8;
-        else if (_rTheme.has(x, y)) _pressBtn = 9;
+        else if (_rSnap.has(x, y)) _pressBtn = 4;
+        else if (_rWarp.has(x, y)) _pressBtn = 5;
+        else if (_rClear.has(x, y)) _pressBtn = 6;
+        else if (_rFit.has(x, y)) _pressBtn = 7;
+        else if (_rRatio.has(x, y)) _pressBtn = 8;
+        else if (_rLang.has(x, y)) _pressBtn = 9;
+        else if (_rTheme.has(x, y)) _pressBtn = 10;
         return;
     }
     if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
@@ -673,6 +709,7 @@ void QwUi::addPoint(float sx, float sy) {
     pushUndo();
     QwPt p;
     screenToImg(sx, sy, p.x, p.y);
+    snapPointToCorner(p.x, p.y);
     clampPoint(p);
     _pts.push_back(p);
     pointsChanged();
@@ -700,6 +737,7 @@ void QwUi::mouseDrag(float x, float y) {
     if (_drag >= 0 && _drag < (int)_pts.size()) {
         QwPt p;
         screenToImg(x, y, p.x, p.y);
+        snapPointToCorner(p.x, p.y);
         clampPoint(p);
         _pts[_drag] = p;
         _dragX = x;
@@ -733,31 +771,37 @@ void QwUi::mouseUp(float x, float y) {
         else if (_rPaste.has(x, y)) b = 1;
         else if (_rNew.has(x, y)) b = 2;
         else if (_rDetect.has(x, y)) b = 3;
-        else if (_rWarp.has(x, y)) b = 4;
-        else if (_rClear.has(x, y)) b = 5;
-        else if (_rFit.has(x, y)) b = 6;
-        else if (_rRatio.has(x, y)) b = 7;
-        else if (_rLang.has(x, y)) b = 8;
-        else if (_rTheme.has(x, y)) b = 9;
+        else if (_rSnap.has(x, y)) b = 4;
+        else if (_rWarp.has(x, y)) b = 5;
+        else if (_rClear.has(x, y)) b = 6;
+        else if (_rFit.has(x, y)) b = 7;
+        else if (_rRatio.has(x, y)) b = 8;
+        else if (_rLang.has(x, y)) b = 9;
+        else if (_rTheme.has(x, y)) b = 10;
         if (b == _pressBtn) {
             switch (b) {
                 case 0: _req = QW_REQ_OPEN; break;
                 case 1: _req = QW_REQ_PASTE; break;
                 case 2: newTask(); break;
                 case 3: detect(); break;
-                case 4: {
+                case 4:
+                    setSnap(!_snapOn);
+                    setStatus(_snapOn ? T("Snap on: corners grab the point")
+                                      : T("Snap off: points follow the pointer"));
+                    break;
+                case 5: {
                     std::string p, e;
                     if (!applyWarp(p, e)) setStatus(e);
                     break;
                 }
-                case 5: _pts.clear(); pointsChanged(); break;
-                case 6:
+                case 6: _pts.clear(); pointsChanged(); break;
+                case 7:
                     _zoom = 1.f;
                     _panX = _panY = 0;
                     setStatus(T("Fitted to window"));
                     _dirty = true;
                     break;
-                case 7:
+                case 8:
                     _ratioIdx = (_ratioIdx + 1) % kRatioCount;
                     qwPrefSetInt("ratio", _ratioIdx);
                     qwPrefFlush();
@@ -765,7 +809,7 @@ void QwUi::mouseUp(float x, float y) {
                     if (_pts.size() == 4) pointsChanged();
                     _dirty = true;
                     break;
-                case 8: {   // language toggle, the whole window follows
+                case 9: {   // language toggle, the whole window follows
                     qwSetLanguage(qwLanguage() == QW_LANG_ZH ? QW_LANG_EN : QW_LANG_ZH);
                     layout();
                     setStatus(qwLanguage() == QW_LANG_ZH ? T("Interface language: Chinese")
@@ -774,7 +818,7 @@ void QwUi::mouseUp(float x, float y) {
                     _dirty = true;
                     break;
                 }
-                case 9: {   // theme: Auto -> Light -> Dark -> Auto
+                case 10: {   // theme: Auto -> Light -> Dark -> Auto
                     qwCycleTheme();
                     layout();
                     const int mode = qwTheme() == QW_THEME_DARK ? 2 : (qwTheme() == QW_THEME_LIGHT ? 1 : 0);
@@ -1242,33 +1286,36 @@ void QwUi::build(std::vector<QwCmd>& out) {
     // toolbar buttons
     struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
         {_rOpen, T("Open"), 0, false}, {_rPaste, T("Paste"), 1, false}, {_rNew, T("New"), 2, false},
-        {_rDetect, T("Detect"), 3, false}, {_rWarp, T("Warp"), 4, _pts.size() != 4},
-        {_rClear, T("Clear"), 5, _pts.empty()}, {_rFit, T("Fit"), 6, !_src.ok()},
+        {_rDetect, T("Detect"), 3, false}, {_rSnap, T("Snap"), 4, !_src.ok()},
+        {_rWarp, T("Warp"), 5, _pts.size() != 4},
+        {_rClear, T("Clear"), 6, _pts.empty()}, {_rFit, T("Fit"), 7, !_src.ok()},
     };
     char ratioLabel[64];
     snprintf(ratioLabel, sizeof ratioLabel, T("Ratio: %s"), T(kRatioNames[_ratioIdx]));
 
     for (auto& b : bs) {
-        uint32_t bg = (_hoverBtn == b.id && !b.disabled) ? C().btnHover : C().btnBg;
+        // Snap is a toggle: it stays lit while the magnet is on.
+        const bool lit = (b.id == 4 && _snapOn && !b.disabled);
+        uint32_t bg = lit ? C().accent : ((_hoverBtn == b.id && !b.disabled) ? C().btnHover : C().btnBg);
         rect(b.r.x, b.r.y, b.r.w, b.r.h, bg);
-        frame(b.r.x, b.r.y, b.r.w, b.r.h, C().btnBorder);
+        frame(b.r.x, b.r.y, b.r.w, b.r.h, lit ? C().accent : C().btnBorder);
         text(b.r.x + b.r.w * 0.5f, b.r.y + (b.r.h - 12) * 0.5f, b.label, 12,
-             b.disabled ? C().btnTextOff : C().btnText, 1);
+             b.disabled ? C().btnTextOff : (lit ? 0xFFFFFFFFu : C().btnText), 1);
     }
     rect(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h,
-         _hoverBtn == 7 ? C().btnHover : C().btnBg);
+         _hoverBtn == 8 ? C().btnHover : C().btnBg);
     frame(_rRatio.x, _rRatio.y, _rRatio.w, _rRatio.h, C().btnBorder);
     text(_rRatio.x + _rRatio.w * 0.5f, _rRatio.y + (_rRatio.h - 12) * 0.5f, ratioLabel, 12,
          C().btnText, 1);
 
     // language toggle
-    rect(_rLang.x, _rLang.y, _rLang.w, _rLang.h, _hoverBtn == 8 ? C().btnHover : C().btnBg);
+    rect(_rLang.x, _rLang.y, _rLang.w, _rLang.h, _hoverBtn == 9 ? C().btnHover : C().btnBg);
     frame(_rLang.x, _rLang.y, _rLang.w, _rLang.h, C().btnBorder);
     text(_rLang.x + _rLang.w * 0.5f, _rLang.y + (_rLang.h - 12) * 0.5f,
          qwOtherLanguageLabel(), 12, C().btnText, 1);
 
     // theme toggle
-    rect(_rTheme.x, _rTheme.y, _rTheme.w, _rTheme.h, _hoverBtn == 9 ? C().btnHover : C().btnBg);
+    rect(_rTheme.x, _rTheme.y, _rTheme.w, _rTheme.h, _hoverBtn == 10 ? C().btnHover : C().btnBg);
     frame(_rTheme.x, _rTheme.y, _rTheme.w, _rTheme.h, C().btnBorder);
     text(_rTheme.x + _rTheme.w * 0.5f, _rTheme.y + (_rTheme.h - 12) * 0.5f,
          T(qwThemeModeName()), 12, C().btnText, 1);

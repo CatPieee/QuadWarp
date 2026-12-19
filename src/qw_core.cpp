@@ -1196,3 +1196,106 @@ bool detectQuad(const Img& rgb, float out[8], float& score, int work) {
     score = bestScore;
     return true;
 }
+
+// ---------------------------------------------------------------- magnetic corners
+//
+// A small Harris detector, run once per image. The map is coarse on purpose: it only
+// has to answer "is there a real corner a dozen pixels away", and the sub pixel step
+// makes the answer land on the edge intersection rather than the middle of a cell.
+void buildCorners(const Img& rgb, QwCorners& out, int work) {
+    out = QwCorners();
+    if (!rgb.ok()) return;
+    if (work < 200) work = 200;
+    const int longSide = rgb.w > rgb.h ? rgb.w : rgb.h;
+    int step = (longSide + work - 1) / work;
+    if (step < 1) step = 1;
+
+    const Img gray = rgb.c == 1 ? rgb : toGray(rgb);
+    const int mw = (gray.w + step - 1) / step, mh = (gray.h + step - 1) / step;
+    if (mw < 3 || mh < 3) return;
+
+    // gradients on the sampled grid
+    std::vector<float> ix((size_t)mw * mh, 0.f), iy((size_t)mw * mh, 0.f);
+    const auto gx = [&](int mx) { return mx < 0 ? 0 : (mx >= gray.w ? gray.w - 1 : mx); };
+    const auto gy = [&](int my) { return my < 0 ? 0 : (my >= gray.h ? gray.h - 1 : my); };
+    for (int my = 0; my < mh; my++) {
+        const int py = gy(my * step);
+        for (int mx = 0; mx < mw; mx++) {
+            const int px = gx(mx * step);
+            const int x0 = gx(px - 1), x1 = gx(px + 1);
+            const int y0 = gy(py - 1), y1 = gy(py + 1);
+            const float dx = (float)gray.at(x1, py)[0] - (float)gray.at(x0, py)[0];
+            const float dy = (float)gray.at(px, y1)[0] - (float)gray.at(px, y0)[0];
+            ix[(size_t)my * mw + mx] = dx;
+            iy[(size_t)my * mw + mx] = dy;
+        }
+    }
+
+    out.w = mw;
+    out.h = mh;
+    out.step = step;
+    out.r.assign((size_t)mw * mh, 0.f);
+    const auto ixAt = [&](int mx, int my) {
+        mx = mx < 0 ? 0 : (mx >= mw ? mw - 1 : mx);
+        my = my < 0 ? 0 : (my >= mh ? mh - 1 : my);
+        return ix[(size_t)my * mw + mx];
+    };
+    const auto iyAt = [&](int mx, int my) {
+        mx = mx < 0 ? 0 : (mx >= mw ? mw - 1 : mx);
+        my = my < 0 ? 0 : (my >= mh ? mh - 1 : my);
+        return iy[(size_t)my * mw + mx];
+    };
+
+    float peak = 0;
+    for (int my = 0; my < mh; my++) {
+        for (int mx = 0; mx < mw; mx++) {
+            float sxx = 0, syy = 0, sxy = 0;
+            for (int b = -1; b <= 1; b++) {
+                for (int a = -1; a <= 1; a++) {
+                    const float dx = ixAt(mx + a, my + b), dy = iyAt(mx + a, my + b);
+                    sxx += dx * dx;
+                    syy += dy * dy;
+                    sxy += dx * dy;
+                }
+            }
+            const float det = sxx * syy - sxy * sxy;
+            const float tr = sxx + syy;
+            float r = det - 0.05f * tr * tr;
+            if (r < 0) r = 0;
+            out.r[(size_t)my * mw + mx] = r;
+            if (r > peak) peak = r;
+        }
+    }
+    out.peak = peak;
+}
+
+bool snapToCorner(const QwCorners& c, float x, float y, float radius, float& ox, float& oy) {
+    if (!c.ok() || c.peak <= 0.f || radius <= 1.f) return false;
+    const int range = (int)std::ceil(radius / (float)c.step);
+    const int cx = (int)std::lround(x / (float)c.step), cy = (int)std::lround(y / (float)c.step);
+
+    int bx = -1, by = -1;
+    float best = -1.f;
+    for (int my = cy - range; my <= cy + range; my++) {
+        for (int mx = cx - range; mx <= cx + range; mx++) {
+            const float v = c.at(mx, my);
+            if (v > best) { best = v; bx = mx; by = my; }
+        }
+    }
+    // Relative to the strongest corner in the whole image: a faint ripple on paper or a
+    // soft shadow should never pull the point, a real page corner always does.
+    if (bx < 0 || best < c.peak * 0.04f) return false;
+
+    // Sub pixel: fit a parabola through the cell and its two neighbours.
+    const auto refine = [](float vm, float v0, float vp) {
+        const float d = vm - 2.f * v0 + vp;
+        if (std::fabs(d) < 1e-6f) return 0.f;
+        const float t = 0.5f * (vm - vp) / d;
+        return t > 0.6f ? 0.6f : (t < -0.6f ? -0.6f : t);
+    };
+    const float fx = refine(c.at(bx - 1, by), best, c.at(bx + 1, by));
+    const float fy = refine(c.at(bx, by - 1), best, c.at(bx, by + 1));
+    ox = (bx + fx) * (float)c.step;
+    oy = (by + fy) * (float)c.step;
+    return true;
+}

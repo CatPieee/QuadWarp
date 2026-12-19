@@ -174,6 +174,31 @@ static void loupePass(const char* sample) {
     }
 }
 
+// Magnetic corners through the model: the same call a dragged point makes.
+static void snapPass() {
+    printf("\n-- magnetic corners --\n");
+    Img page(320, 240, 1);
+    for (int y = 0; y < page.h; y++)
+        for (int x = 0; x < page.w; x++)
+            page.at(x, y)[0] = (x >= 60 && x < 260 && y >= 50 && y < 190) ? 245 : 40;
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    ui.setImage(std::move(page), "snap", "");
+    ui.setSnap(true);
+    check(ui.snapOn(), "snap is on");
+
+    float x = 67.f, y = 56.f;
+    const bool moved = ui.snapPointToCorner(x, y);
+    check(moved, "the model snaps a nearby point");
+    check(std::fabs(x - 60.f) <= 2.5f && std::fabs(y - 50.f) <= 2.5f, "and it lands on the corner");
+
+    ui.setSnap(false);
+    float x2 = 67.f, y2 = 56.f;
+    check(!ui.snapPointToCorner(x2, y2) && x2 == 67.f && y2 == 56.f, "switching the magnet off leaves it alone");
+    ui.setSnap(true);
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -206,6 +231,8 @@ int main(int argc, char** argv) {
     runPass(sample, "English UI", "_rectified");
     qwSetLanguage(QW_LANG_ZH);
     batchPass(sample);
+
+    snapPass();
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

@@ -29,7 +29,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.3.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.4.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -39,7 +39,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.3.1: the "copied" confirmation is now a soft dark toast that fades in the middle of the window instead of a small line at the edge. Also in this build: Cmd+C / Ctrl+C copies the warped result to the clipboard, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch. Linux and Windows also get a text rendering fix: every glyph now sits on one baseline, so descenders are no longer clipped and long file names elide instead of freezing the window.
+            New in 1.4.0: magnetic corners — a point you click or drag jumps onto the nearest strong corner of the page, so handles land exactly on the paper edge (toolbar toggle, Shift+Cmd+S / Ctrl+Shift+S, on by default). Also in this build: the "copied" confirmation is a soft dark toast in the middle of the window, Cmd+C / Ctrl+C copies the result, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -84,7 +84,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.3.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.4.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -94,7 +94,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.3.1: the "copied" confirmation is now a soft dark toast that fades in the middle of the window instead of a small line at the edge. Also in this build: Cmd+C / Ctrl+C copies the warped result to the clipboard, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch. Linux and Windows also get a text rendering fix: every glyph now sits on one baseline, so descenders are no longer clipped and long file names elide instead of freezing the window.
+            New in 1.4.0: magnetic corners — a point you click or drag jumps onto the nearest strong corner of the page, so handles land exactly on the paper edge (toolbar toggle, Shift+Cmd+S / Ctrl+Shift+S, on by default). Also in this build: the "copied" confirmation is a soft dark toast in the middle of the window, Cmd+C / Ctrl+C copies the result, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -138,7 +138,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.3.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.4.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -148,7 +148,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.3.1: the "copied" confirmation is now a soft dark toast that fades in the middle of the window instead of a small line at the edge. Also in this build: Cmd+C / Ctrl+C copies the warped result to the clipboard, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch. Linux and Windows also get a text rendering fix: every glyph now sits on one baseline, so descenders are no longer clipped and long file names elide instead of freezing the window.
+            New in 1.4.0: magnetic corners — a point you click or drag jumps onto the nearest strong corner of the page, so handles land exactly on the paper edge (toolbar toggle, Shift+Cmd+S / Ctrl+Shift+S, on by default). Also in this build: the "copied" confirmation is a soft dark toast in the middle of the window, Cmd+C / Ctrl+C copies the result, Esc closes the result window without saving, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.

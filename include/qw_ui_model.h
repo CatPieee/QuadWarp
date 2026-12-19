@@ -106,6 +106,12 @@ public:
     void key(int code, bool ctrl);
     void suppressNextClick() { _suppressClick = true; }
 
+    // Magnetic corners: while a point is dragged it jumps to the nearest strong corner.
+    void setSnap(bool on);
+    bool snapOn() const { return _snapOn; }
+    // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it moved.
+    bool snapPointToCorner(float& ix, float& iy) const;
+
     void note(const std::string& s) { setStatus(s); }
     // A short confirmation over the canvas: rounded, translucent, fades out on its own.
     void toast(const std::string& msg, bool ok = false);
@@ -148,6 +154,7 @@ private:
     void addPoint(float sx, float sy);
     void clampPoint(QwPt& p) const;
     void detect();
+    void rebuildCorners();                      // Harris map for the current image
     void outSize(int& ow, int& oh) const;
     void pointsChanged();
     void schedulePreview();
@@ -194,6 +201,9 @@ private:
     float _listScroll = 0;
     QwRect _rList;
 
+    QwCorners _corners;      // magnetic snap target map, rebuilt per image
+    bool _snapOn = true;
+
     std::vector<QwPt> _pts;
     QwPt _hoverImg;                 // pointer in image pixels, for the magnifier
     bool _hoverValid = false;
@@ -203,7 +213,7 @@ private:
     float _zoom = 1.0f, _panX = 0, _panY = 0;
     std::vector<std::vector<QwPt>> _undo;
 
-    QwRect _rOpen, _rPaste, _rNew, _rDetect, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
+    QwRect _rOpen, _rPaste, _rNew, _rDetect, _rSnap, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
     QwRect _rCanvas, _rPanel;
     int _hoverBtn = -1, _pressBtn = -1;
 

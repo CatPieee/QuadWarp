@@ -97,22 +97,25 @@ static void batchPass(const char* sample) {
         fs::copy_file(fs::u8path(sample), dst, fs::copy_options::overwrite_existing, ec);
     }
     // results living in the same folder must not come back as work to do
-    fs::copy_file(dir / "page1.png", dir / "page1_rectified.png",
-                  fs::copy_options::overwrite_existing, ec);
-    fs::copy_file(dir / "page2.png", dir / "page2_校正.png",
-                  fs::copy_options::overwrite_existing, ec);
+    // u8path everywhere: a narrow literal would go through the local code page on Windows
+    const fs::path outEn = dir / fs::u8path("page1_rectified.png");
+    const fs::path outZh = dir / fs::u8path("page2_\u6821\u6b63.png");
+    fs::copy_file(dir / "page1.png", outEn, fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(dir / "page2.png", outZh, fs::copy_options::overwrite_existing, ec);
 
     // a folder drop plus one of its files must not duplicate
     std::vector<std::string> in{dir.u8string(), (dir / "page2.png").u8string()};
     std::vector<std::string> out;
     check(qwCollectImages(in, out) && out.size() == 3,
           "folder expands to three images: no duplicates, no results of our own");
-    check(qwLooksLikeOutput("a/page_rectified.png") && qwLooksLikeOutput("page_校正2.jpg") &&
-              !qwLooksLikeOutput("page.jpg") && !qwLooksLikeOutput("photo_校正的.png"),
+    const std::string zhNum = std::string("page_\u6821\u6b632.jpg");
+    const std::string zhOdd = std::string("photo_\u6821\u6b63\u7684.png");
+    check(qwLooksLikeOutput("a/page_rectified.png") && qwLooksLikeOutput(zhNum.c_str()) &&
+              !qwLooksLikeOutput("page.jpg") && !qwLooksLikeOutput(zhOdd.c_str()),
           "output names are recognised, look-alike names are not");
     // ...and they are results, so the queue below must start clean
-    fs::remove(dir / "page1_rectified.png", ec);
-    fs::remove(dir / "page2_校正.png", ec);
+    fs::remove(outEn, ec);
+    fs::remove(outZh, ec);
 
     QwUi ui;
     ui.resize(1240, 840);

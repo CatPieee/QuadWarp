@@ -6,6 +6,7 @@
 #include "qw_theme.h"
 #include "qw_io.h"
 #include "qw_cli.h"
+#include "qw_progress.h"
 #include <string>
 #include <vector>
 #include <cmath>
@@ -775,9 +776,14 @@ static const CGFloat kLoupeMargin = 14;
                         dir:(NSString*)dir
                      format:(int)format
                      parent:(NSWindow*)parent
-                    onSaved:(void (^)(NSString* dir))onSaved;
-@property(nonatomic, copy) NSString* autoPath;   // batch: write here without asking
+                    onSaved:(void (^)(NSString* dir, NSString* path))onSaved;
+// Batch work: the sheet offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one
+// keystroke finishes an image and lands on the next one.
+@property(nonatomic) BOOL batch;
+@property(nonatomic, copy) NSString* srcPath;
+@property(nonatomic, copy) void (^onCopied)(void);
 - (void)present;
+- (void)saveNext:(id)sender;      // batch: write to the default name, then move on
 @end
 
 @implementation QWResultSheet {
@@ -791,8 +797,8 @@ static const CGFloat kLoupeMargin = 14;
     NSString* _base;
     NSString* _dir;
     int _format;
-    void (^_onSaved)(NSString*);
-    NSButton *_btnCopy, *_btnSave, *_btnClose;
+    void (^_onSaved)(NSString*, NSString*);
+    NSButton *_btnCopy, *_btnSave, *_btnSaveNext, *_btnClose;
     QWToastView* _toast;
 }
 - (instancetype)initWithImg:(const Img&)rgb
@@ -800,7 +806,7 @@ static const CGFloat kLoupeMargin = 14;
                         dir:(NSString*)dir
                      format:(int)format
                      parent:(NSWindow*)parent
-                    onSaved:(void (^)(NSString*))onSaved {
+                    onSaved:(void (^)(NSString*, NSString*))onSaved {
     self = [super init];
     if (!self) return nil;
     _rgb = rgb;
@@ -838,6 +844,8 @@ static const CGFloat kLoupeMargin = 14;
     _btnCopy.keyEquivalent = @"c";            // Cmd+C anywhere in the result window
     _btnCopy.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     [_bar addSubview:_btnCopy];
+    _btnSaveNext = mkButton(TL("Save & next"), self, @selector(saveNext:));
+    [_bar addSubview:_btnSaveNext];
     _btnSave = mkButton(TL("Save…"), self, @selector(save:));
     _btnSave.keyEquivalent = @"\r";
     [_bar addSubview:_btnSave];
@@ -862,22 +870,46 @@ static const CGFloat kLoupeMargin = 14;
     _bar.frame = NSMakeRect(0, 0, sz.width, 46);
     _bar.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    _btnClose.frame = NSMakeRect(sz.width - 16 - 80, 10, 80, 26);
-    _btnSave.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80, 10, 90, 26);
-    _btnCopy.frame = NSMakeRect(sz.width - 16 - 90 - 8 - 80 - 8 - 110, 10, 110, 26);
+    CGFloat x = sz.width - 16;
+    _btnClose.frame = NSMakeRect(x - 80, 10, 80, 26);
+    x -= 80 + 8;
+    const CGFloat saveW = _batch ? 90 : 90;
+    _btnSave.frame = NSMakeRect(x - saveW, 10, saveW, 26);
+    x -= saveW + 8;
+    if (_batch) {
+        _btnSaveNext.frame = NSMakeRect(x - 110, 10, 110, 26);
+        x -= 110 + 8;
+    }
+    _btnCopy.frame = NSMakeRect(x - 110, 10, 110, 26);
 }
 - (void)windowDidResize:(NSNotification*)n { [self layoutSubviews]; }
 - (void)present {
-    if (_autoPath.length) {           // batch: no dialog, no extra alert, straight on
-        NSURL* u = [NSURL fileURLWithPath:_autoPath];
-        [[NSFileManager defaultManager] createDirectoryAtURL:u.URLByDeletingLastPathComponent
-                                 withIntermediateDirectories:YES
-                                                  attributes:nil
-                                                       error:NULL];
-        [self writeTo:u quiet:YES];
-        return;
+    _btnSaveNext.hidden = !_batch;
+    if (_batch) {
+        _btnSave.title = TL("Save as…");
+        _btnSave.keyEquivalent = @"s";            // Cmd+S still picks a spot
+        _btnSave.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+        _btnSaveNext.keyEquivalent = @"\r";       // one Return finishes this image
+        _btnCopy.title = TL("Copy & next");
+        _btnCopy.toolTip = @"⌘C";
+        _btnClose.title = TL("Skip");
+        _btnClose.toolTip = TL("Leave this image for later");
     }
+    [self layoutSubviews];
     [_parent beginSheet:_win completionHandler:nil];
+}
+
+// Batch: write the default name next to the source, then move straight on
+- (void)saveNext:(id)sender {
+    NSString* folder = _dir.length ? _dir : NSHomeDirectory();
+    NSString* name = [NSString stringWithFormat:@"%@%@.%s", _base, TL("_rectified"),
+                                               qwFormatExt(_format)];
+    [[NSFileManager defaultManager] createDirectoryAtPath:folder
+                                                 withIntermediateDirectories:YES
+                                                                  attributes:nil
+                                                                       error:NULL];
+    [self writeTo:[NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]]
+            quiet:YES];
 }
 - (void)close:(id)sender {
     [_parent endSheet:_win];
@@ -894,6 +926,12 @@ static const CGFloat kLoupeMargin = 14;
     [pb clearContents];
     if (png) [pb setData:png forType:NSPasteboardTypePNG];
     [pb setData:[rep TIFFRepresentation] forType:NSPasteboardTypeTIFF];
+    if (_batch && _onCopied) {        // taken away, so this image counts as done
+        void (^next)(void) = _onCopied;
+        [self close:nil];
+        next();
+        return;
+    }
     [self showToast:TL("Copied the result to the clipboard")];
 }
 
@@ -973,7 +1011,7 @@ static const CGFloat kLoupeMargin = 14;
         return;
     }
     _dir = url.URLByDeletingLastPathComponent.path;
-    if (_onSaved) _onSaved(_dir);
+    if (_onSaved) _onSaved(_dir, url.path);
     if (quiet) { [self close:nil]; return; }
     NSAlert* a = [NSAlert new];
     a.messageText = TL("Saved");
@@ -1323,11 +1361,26 @@ static const int kRatioCount = 11;
                                      context:nil characters:@"\r"
                     charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
     [_canvas keyDown:ret2];
-    report([_doneIdx containsIndex:0], @"Saving ticks off the first image");
+    report(_result != nil && _result.batch, @"Batch warp offers the result sheet");
+    NSString* shot2 = NSProcessInfo.processInfo.environment[@"QW_SELFTEST_SHOT2"];
+    if (shot2.length && _win.attachedSheet) {
+        NSView* sv = _win.attachedSheet.contentView;
+        NSBitmapImageRep* rp = [sv bitmapImageRepForCachingDisplayInRect:sv.bounds];
+        [sv cacheDisplayInRect:sv.bounds toBitmapImageRep:rp];
+        [[rp representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:shot2 atomically:YES];
+    }
+    [_result saveNext:nil];                       // what Return does inside that sheet
+    report([_doneIdx containsIndex:0], @"Save & next ticks off the first image");
     report(_selIdx == 1, @"Batch moves on to the second image");
     NSString* out1 = [dir stringByAppendingPathComponent:
                               [NSString stringWithFormat:@"page1%@.jpg", TL("_rectified")]];
-    report([fm fileExistsAtPath:out1], @"Result is written next to the source, no dialog");
+    report([fm fileExistsAtPath:out1], @"The result lands next to the source, no dialog");
+
+    // the finished image must still be ticked when the same folder is opened again
+    [self openInputs:@[ dir ]];
+    report([_doneIdx containsIndex:0], @"A finished image stays ticked after reopening");
+    report(_selIdx == 1, @"Reopening starts on the first unfinished image");
     [fm removeItemAtPath:dir error:NULL];
 
     // new task
@@ -1980,11 +2033,20 @@ static BOOL systemPrefersDark(void) {
     [_thumbs removeAllObjects];       // a new batch, new thumbnails
     for (const std::string& f : out)
         [_files addObject:[NSString stringWithUTF8String:f.c_str()]];
+    // Images finished earlier come back ticked, and the list starts on the first one
+    // still to do -- that is what makes a folder resumable between sessions.
+    NSInteger firstOpen = 0;
+    for (NSUInteger i = 0; i < _files.count; i++) {
+        if (!qwProgressDone(_files[i].fileSystemRepresentation)) continue;
+        [_doneIdx addIndex:i];
+        if (firstOpen == (NSInteger)i) firstOpen = (NSInteger)i + 1;
+    }
+    if (firstOpen >= (NSInteger)_files.count) firstOpen = 0;
     _listPane.hidden = (_files.count < 2);
     [_table reloadData];
     [self refreshListHead];
     [self layoutAll];
-    [self loadIndex:0];
+    [self loadIndex:firstOpen];
 }
 
 - (void)loadIndex:(NSInteger)i {
@@ -2052,6 +2114,12 @@ static BOOL systemPrefersDark(void) {
     _listHead.textColor = TEXT_ON(qwColors().appBg);
     _listBar.frac = (CGFloat)_doneIdx.count / (CGFloat)MAX(1.0, (double)_files.count);
     [_listBar setNeedsDisplay:YES];
+}
+
+// One image finished (saved or copied): say so, then move on
+- (void)finishOneImage {
+    if (_files.count <= 1) return;
+    [self batchAdvance];
 }
 
 // After a successful save: tick the row, then move on to the next one still to do
@@ -2396,25 +2464,36 @@ static BOOL systemPrefersDark(void) {
         [a beginSheetModalForWindow:_win completionHandler:nil];
         return;
     }
+    // Batch results land next to their source, so "Save & next" needs no dialog
+    NSString* srcFile = _srcPath;
+    const BOOL inBatch = _files.count > 1;
+    NSString* folder = srcFile.length ? srcFile.stringByDeletingLastPathComponent
+                                      : (_lastDir ?: NSHomeDirectory());
+    if (!folder.length) folder = NSHomeDirectory();
+
     __weak QWController* weakSelf = self;
     _result = [[QWResultSheet alloc] initWithImg:out
                                            base:_outBase
-                                            dir:_lastDir ?: NSHomeDirectory()
+                                            dir:folder
                                          format:qwSaveFormatFor(_srcPath.fileSystemRepresentation)
                                          parent:_win
-                                        onSaved:^(NSString* dir) {
+                                        onSaved:^(NSString* dir, NSString* path) {
                                             QWController* s2 = weakSelf;
                                             if (!s2) return;
                                             s2->_lastDir = dir;
-                                            [s2 batchAdvance];
+                                            if (srcFile.length)
+                                                qwProgressMark(srcFile.fileSystemRepresentation,
+                                                               path.fileSystemRepresentation);
+                                            [s2 finishOneImage];
                                         }];
-    if (_files.count > 1) {
-        NSString* folder = _srcPath.length ? _srcPath.stringByDeletingLastPathComponent : _lastDir;
-        if (!folder.length) folder = NSHomeDirectory();
-        NSString* name = [NSString stringWithFormat:@"%@%@.%s", _outBase, TL("_rectified"),
-                                                    qwFormatExt(qwSaveFormatFor(_srcPath.fileSystemRepresentation))];
-        _result.autoPath = [folder stringByAppendingPathComponent:name];
-    }
+    _result.batch = inBatch;
+    _result.srcPath = srcFile;
+    _result.onCopied = ^{
+        QWController* s2 = weakSelf;
+        if (!s2) return;
+        if (srcFile.length) qwProgressMark(srcFile.fileSystemRepresentation, "");
+        [s2 finishOneImage];
+    };
     [_result present];
 }
 @end

@@ -180,8 +180,15 @@ After changing the algorithm, run the regression test (see
 Open several images at once, or a whole folder. The list appears on the left; each row is one
 file, the current one is highlighted, and saved ones get a tick.
 
-- Saving in a batch writes next to the source as `<name>_rectified.<ext>` and loads the next
-  unfinished image automatically, so the only work per page is four clicks and Return.
+- Finishing a page shows the result with three ways out: **Save & next** (Return) writes
+  `<name>_rectified.<ext>` next to the source and loads the next unfinished image, **Copy & next**
+  (Cmd+C) puts the result on the clipboard and moves on, and **Save as…** (Cmd+S) picks a folder.
+  Esc skips the page and leaves it in the queue. On Windows and Linux Return saves and moves on
+  in one step.
+- Progress survives the session: a small ledger in the settings folder records every finished
+  image with its result, and a `<name>_rectified` / `<name>_校正` file next to the source counts as
+  done even without a record. Reopening the same folder keeps the ticks and starts on the first
+  page still to do; deleting a result puts that page back in the queue.
 - A single image behaves exactly as before: list hidden, save dialog shown.
 - Step through by hand with `Cmd+]` / `Cmd+[` (macOS) or `Ctrl+Right` / `Ctrl+Left`.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
@@ -199,6 +206,7 @@ restarts on macOS, Windows and Linux alike.
 Theme, language, output ratio, last folder and the magnifier spot are kept in a single
 `key=value` file: `~/Library/Application Support/QuadWarp/settings.conf` on macOS,
 `%APPDATA%\QuadWarp\settings.conf` on Windows, `$XDG_CONFIG_HOME/quadwarp/settings.conf` on
-Linux. Delete it to start from defaults; `QW_CONFIG_DIR` points the app at another folder.
+Linux. Next to it, `progress.txt` holds the batch ledger (one `source<TAB>result` per line).
+Delete either file to start from defaults; `QW_CONFIG_DIR` points the app at another folder.
 
 `quadwarp --help`, `--version`, `--lang en|zh`, `--theme auto|light|dark`, `--detect <image>`.

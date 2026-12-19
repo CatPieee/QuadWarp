@@ -128,6 +128,26 @@ static void batchPass(const char* sample) {
     check(ui.selectPrev(err) && ui.listSel() == 0, "previous image steps back");
     check(ui.selectPrev(err) || ui.listSel() == 0, "previous stops at the first image");
 
+    // the tick survives a restart: a new window on the same folder starts out one ahead
+    {
+        QwUi again;
+        again.resize(1240, 840);
+        std::string e2;
+        check(again.openFolder(dir.u8string().c_str(), e2), "the folder opens again");
+        check(again.listDone(0), "the finished image is still ticked");
+        check(again.listSel() == 1, "and the list resumes on the first unfinished one");
+
+        // a deleted result means the page is due again
+        std::error_code dec;
+        fs::remove(fs::u8path(saved), dec);
+        QwUi third;
+        third.resize(1240, 840);
+        std::string e3;
+        check(third.openFolder(dir.u8string().c_str(), e3), "folder opens a third time");
+        check(!third.listDone(0), "a missing result puts the image back in the queue");
+        check(third.listSel() == 0, "so the list starts at the top again");
+    }
+
     fs::remove_all(dir, ec);
 
 }

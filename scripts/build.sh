@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 APP="$ROOT/QuadWarp.app"
 NAME="QuadWarp"
-VER="1.4.0"
+VER="1.5.0"
 
 echo "== compiling (universal arm64 + x86_64) =="
 mkdir -p "$ROOT/.obj"
@@ -13,7 +13,7 @@ clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -arch arm64 -arch x86_64 \
     -I "$ROOT/include" \
     -o "$ROOT/.obj/$NAME" \
-    "$ROOT/src/qw_core.cpp" "$ROOT/src/qw_io.mm" "$ROOT/src/qw_i18n.cpp" "$ROOT/src/qw_theme.cpp" "$ROOT/src/qw_prefs.cpp" \
+    "$ROOT/src/qw_core.cpp" "$ROOT/src/qw_io.mm" "$ROOT/src/qw_i18n.cpp" "$ROOT/src/qw_theme.cpp" "$ROOT/src/qw_prefs.cpp" "$ROOT/src/qw_progress.cpp" \
     "$ROOT/src/qw_formats.cpp" "$ROOT/src/qw_cli.cpp" -DQW_VERSION=\"$VER\" \
     "$ROOT/src/qw_ui.mm" \
     -framework Cocoa -framework ImageIO -framework CoreGraphics \

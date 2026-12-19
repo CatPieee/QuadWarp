@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(QuadWarp VERSION 1.4.0 LANGUAGES CXX)
+project(QuadWarp VERSION 1.5.0 LANGUAGES CXX)
 
 # Each platform uses the APIs its OS already ships; no third-party runtime anywhere:
 #   macOS   AppKit + ImageIO
@@ -73,6 +73,7 @@ if(APPLE AND QUADWARP_BUILD_GUI)
         src/qw_i18n.cpp
         src/qw_theme.cpp
     src/qw_prefs.cpp
+    src/qw_progress.cpp
     src/qw_cli.cpp
         src/qw_formats.cpp
         src/qw_ui.mm
@@ -127,6 +128,7 @@ if(WIN32 AND QUADWARP_BUILD_GUI)
         src/qw_i18n.cpp
         src/qw_theme.cpp
     src/qw_prefs.cpp
+    src/qw_progress.cpp
     src/qw_cli.cpp
         src/qw_formats.cpp
         src/qw_ui_model.cpp
@@ -156,6 +158,7 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
             src/qw_i18n.cpp
             src/qw_theme.cpp
     src/qw_prefs.cpp
+    src/qw_progress.cpp
     src/qw_cli.cpp
             src/qw_formats.cpp
             src/qw_ui_model.cpp
@@ -187,7 +190,8 @@ if(QUADWARP_BUILD_TESTS)
     # UI model test: no window, just the click four corners -> warp -> save chain
     add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC}
                  src/qw_i18n.cpp src/qw_theme.cpp
-                 src/qw_prefs.cpp src/qw_cli.cpp src/qw_formats.cpp src/qw_ui_model.cpp)
+                 src/qw_prefs.cpp src/qw_progress.cpp src/qw_cli.cpp src/qw_formats.cpp
+                 src/qw_ui_model.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_ui_test PRIVATE ${QW_MSVC_FLAGS})
     target_compile_definitions(qw_ui_test PRIVATE QW_VERSION="${PROJECT_VERSION}")

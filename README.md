@@ -10,7 +10,7 @@ No Git, no compiler, no terminal — just pick your file:
 
 | Platform | File | Then |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.4.0-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
+| **macOS 11+** | `QuadWarp-1.5.0-macOS.dmg` | Double-click, drag **QuadWarp** into *Applications*, open it |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | Command line only — see [platforms](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Command line only — see [platforms](docs/platforms.md) |
 
@@ -87,8 +87,13 @@ window on any platform.
 - One image stays a plain single-image window: the list only appears when there is more than one
 - Saving a result ticks the row and loads the next unfinished image, so four clicks and Return
   are all one page costs
-- In a batch the result is written next to its source as `<name>_rectified.<ext>` without a save
-  dialog; with a single image you still pick the location
+- Finishing an image shows the result with **Save & next** (Return) and **Copy & next** (`⌘C`):
+  one key writes it next to its source as `<name>_rectified.<ext>` — no dialog — or drops it on
+  the clipboard, and either way the list moves on. `⌘S` still opens a save dialog, `Esc` skips
+- **Progress is remembered.** The app keeps a small ledger in its settings folder and, on top of
+  that, counts any `<name>_rectified` / `<name>_校正` file next to a source as done. Reopen the same
+  folder next week and the finished pages are still ticked, the list starts on the first one left
+  to do, and deleting a result puts that page back in the queue
 - `⌘]` / `⌘[` (macOS) or `Ctrl+→` / `Ctrl+←` (Windows, Linux) step through the list by hand
 - Every row carries a square thumbnail, the file name, and either its place in the queue or a
   green tick; the bar at the top of the list fills up as the batch gets done. Thumbnails are
@@ -229,13 +234,13 @@ There is also a dependency-free script that assembles the app in the repository 
 
 ```bash
 bash scripts/build.sh
-bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.4.0-macOS.dmg
+bash scripts/make_dmg.sh      # -> dist/QuadWarp-1.5.0-macOS.dmg
 ```
 
 Publishing a download for end users needs no local machine: push a tag and CI builds the `.dmg`, the Windows `.zip` and the Linux tarball and attaches them to a GitHub Release.
 
 ```bash
-git tag v1.4.0 && git push origin v1.4.0
+git tag v1.5.0 && git push origin v1.5.0
 ```
 
 ## Project layout

@@ -2,6 +2,7 @@
 #include "qw_ui_model.h"
 #include "qw_io.h"
 #include "qw_prefs.h"
+#include "qw_progress.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
 
@@ -239,13 +240,20 @@ void QwUi::revealRow(int i) {
 bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     if (paths.empty()) { err = T("No images in that selection"); return false; }
     _list = paths;
+    // Whatever was finished earlier comes back ticked: the record outlives the session.
     _listDone.assign(paths.size(), 0);
+    int firstOpen = 0;
+    for (size_t i = 0; i < paths.size(); i++) {
+        if (!qwProgressDone(paths[i])) continue;
+        _listDone[i] = 1;
+        if (firstOpen == (int)i) firstOpen = (int)i + 1;
+    }
+    if (firstOpen >= (int)paths.size()) firstOpen = 0;   // everything done: show the first
     clearThumbs();
     _listSel = -1;
     _listScroll = 0;
     layout();
-    // Start on the first one; batch work always begins at the top of the list
-    return selectIndex(0, err);
+    return selectIndex(firstOpen, err);
 }
 
 bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
@@ -555,6 +563,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     std::string p = pathToUtf8(target);
     if (!saveImageFile(out, p.c_str())) { err = std::string(T("Cannot write file: ")) + p; return false; }
     savedPath = p;
+    if (!_path.empty()) qwProgressMark(_path, p);   // survives a restart
     qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
     qwPrefFlush();
 

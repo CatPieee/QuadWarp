@@ -30,7 +30,9 @@ std::string envOr(const char* name, const char* fallback) {
 }
 
 // Each platform has its own idea of where a small config file belongs.
-std::string configDir() {
+}  // namespace
+
+std::string qwConfigDir() {
     // Tests and portable runs point this at a scratch folder, so they never touch the
     // real settings of whoever runs them
     std::string override = envOr("QW_CONFIG_DIR", nullptr);
@@ -53,6 +55,8 @@ std::string configDir() {
 #endif
 }
 
+namespace {
+
 std::string trim(const std::string& s) {
     size_t a = 0, b = s.size();
     while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r')) a++;
@@ -64,7 +68,7 @@ void load() {
     Store& s = store();
     if (s.loaded) return;
     s.loaded = true;
-    s.path = configDir() + "/settings.conf";
+    s.path = qwConfigDir() + "/settings.conf";
     std::ifstream in(s.path);
     if (!in) return;                      // first run
     std::string line;

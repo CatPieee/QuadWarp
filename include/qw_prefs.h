@@ -20,3 +20,4 @@ void qwPrefSetInt(const char* key, int value);
 void qwPrefRemove(const char* key);
 void qwPrefFlush();                    // writes back only when something changed
 std::string qwPrefFilePath();          // for --help and troubleshooting
+std::string qwConfigDir();             // the folder both settings and batch progress live in

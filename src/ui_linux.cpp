@@ -71,6 +71,29 @@ void fillRect(Gfx& g, float fx, float fy, float fw, float fh, uint32_t c) {
     }
 }
 
+// Rounded rectangle, drawn per pixel: the corners get a coverage test against the arc,
+// so the panel edge stays smooth at any radius.
+void fillRoundRect(Gfx& g, float fx, float fy, float fw, float fh, float rad, uint32_t c) {
+    if (fw <= 0 || fh <= 0) return;
+    rad = std::max(0.f, std::min(rad, std::min(fw, fh) * 0.5f));
+    int x0 = std::max(0, (int)std::floor(fx));
+    int y0 = std::max(0, (int)std::floor(fy));
+    int x1 = std::min(g.w, (int)std::ceil(fx + fw));
+    int y1 = std::min(g.h, (int)std::ceil(fy + fh));
+    for (int y = y0; y < y1; ++y) {
+        uint32_t* row = g.fb.data() + (size_t)y * g.w;
+        const float cy = y + 0.5f - fy;
+        for (int x = x0; x < x1; ++x) {
+            const float cx = x + 0.5f - fx;
+            float dx = 0, dy = 0;
+            if (cx < rad) dx = rad - cx; else if (cx > fw - rad) dx = cx - (fw - rad);
+            if (cy < rad) dy = rad - cy; else if (cy > fh - rad) dy = cy - (fh - rad);
+            if (dx * dx + dy * dy > rad * rad) continue;
+            blend(row + x, c);
+        }
+    }
+}
+
 void frameRect(Gfx& g, float x, float y, float w, float h, uint32_t c) {
     fillRect(g, x, y, w, 1, c);
     fillRect(g, x, y + h - 1, w, 1, c);
@@ -214,6 +237,8 @@ void drawText(Gfx& g, float x, float y, const char* s, float size, uint32_t colo
     if (align == 1) x -= w * 0.5f;
     else if (align == 2) x -= w;
     setSize(g, size);
+    float ascent = (float)g.face->size->metrics.ascender / 64.f;
+    if (ascent <= 0.f) ascent = size * 0.8f;
     float penX = x;
     for (const char* p = s; *p;) {
         unsigned int cp = 0;
@@ -222,7 +247,10 @@ void drawText(Gfx& g, float x, float y, const char* s, float size, uint32_t colo
         if (FT_Load_Char(g.face, cp, FT_LOAD_RENDER) != 0) continue;
         FT_GlyphSlot gl = g.face->glyph;
         int bx = (int)(penX + gl->bitmap_left);
-        int by = (int)(y + gl->bitmap_top - gl->bitmap.rows);
+        // y is the top of the text box. Anchor every glyph on one baseline taken from the
+        // face metrics: using each glyph's own bearing shifted letters up and down by a
+        // few pixels and swallowed their descenders.
+        int by = (int)std::lround(y + ascent) - gl->bitmap_top;
         const unsigned char* src = gl->bitmap.buffer;
         for (unsigned row = 0; row < gl->bitmap.rows; ++row) {
             int py = by + (int)row;
@@ -260,7 +288,7 @@ void copyResult(Gfx& g, QwUi& ui) {
         ui.note(T("Could not take the clipboard"));
         return;
     }
-    ui.note(T("Copied the result to the clipboard"));
+    ui.toast(T("Copied the result to the clipboard"), true);
 }
 
 void serveSelection(Gfx& g, XSelectionRequestEvent& r) {
@@ -294,6 +322,7 @@ void render(Gfx& g, const std::vector<QwCmd>& cmds) {
             case QW_LINE: line(g, c.x, c.y, c.x2, c.y2, c.r, c.color); break;
             case QW_DISC: disc(g, c.x, c.y, c.r, c.color); break;
             case QW_RING: ring(g, c.x, c.y, c.r, c.x2, c.color); break;
+            case QW_ROUND: fillRoundRect(g, c.x, c.y, c.w, c.h, c.r, c.color); break;
             case QW_IMAGE:
                 if (c.img) blitImage(g, *c.img, c.x, c.y, c.w, c.h);
                 break;

@@ -681,6 +681,76 @@ static const CGFloat kLoupeMargin = 14;
 }
 @end
 
+// ---------------------------------------------------------------- toast
+
+// A confirmation over the result: rounded translucent panel, green tick, white label.
+// Fades in fast, waits, fades out, then removes itself.
+@interface QWToastView : NSView
+- (instancetype)initWithText:(NSString*)text;
+@end
+
+@implementation QWToastView {
+    NSString* _text;
+}
+
+- (instancetype)initWithText:(NSString*)text {
+    NSDictionary* attrs = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:15 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName : [NSColor whiteColor]
+    };
+    NSSize tsz = [text sizeWithAttributes:attrs];
+    const CGFloat icon = 20, gap = 9, padX = 22, padY = 15;
+    CGFloat w = tsz.width + icon + gap + padX * 2;
+    CGFloat h = MAX(tsz.height, icon) + padY * 2;
+    self = [super initWithFrame:NSMakeRect(0, 0, w, h)];
+    if (!self) return nil;
+    _text = [text copy];
+    return self;
+}
+
+- (BOOL)isFlipped { return NO; }
+
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:b xRadius:14 yRadius:14];
+
+    NSShadow* sh = [NSShadow new];
+    sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.35];
+    sh.shadowBlurRadius = 16;
+    sh.shadowOffset = NSMakeSize(0, -2);
+    [NSGraphicsContext saveGraphicsState];
+    [sh set];
+    [[NSColor colorWithWhite:0.09 alpha:0.93] setFill];
+    [path fill];
+    [NSGraphicsContext restoreGraphicsState];
+
+    const CGFloat icon = 20, gap = 9;
+    NSDictionary* attrs = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:15 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName : [NSColor whiteColor]
+    };
+    NSSize tsz = [_text sizeWithAttributes:attrs];
+    CGFloat x = (b.size.width - (tsz.width + icon + gap)) / 2;
+    // Green disc with a white tick, drawn rather than borrowed from SF Symbols so the
+    // weight matches the label at any scale.
+    const CGFloat cy = b.size.height / 2;
+    NSRect disc = NSMakeRect(x, cy - icon / 2, icon, icon);
+    [[NSColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+    NSBezierPath* tick = [NSBezierPath bezierPath];
+    [tick moveToPoint:NSMakePoint(x + icon * 0.30, cy)];
+    [tick lineToPoint:NSMakePoint(x + icon * 0.45, cy - icon * 0.16)];
+    [tick lineToPoint:NSMakePoint(x + icon * 0.71, cy + icon * 0.18)];
+    tick.lineWidth = 2.0;
+    tick.lineCapStyle = NSLineCapStyleRound;
+    tick.lineJoinStyle = NSLineJoinStyleRound;
+    [[NSColor whiteColor] setStroke];
+    [tick stroke];
+    [_text drawAtPoint:NSMakePoint(x + icon + gap, (b.size.height - tsz.height) / 2)
+        withAttributes:attrs];
+}
+@end
+
 // ---------------------------------------------------------------- result window
 
 @interface QWResultSheet : NSObject <NSWindowDelegate>
@@ -707,6 +777,7 @@ static const CGFloat kLoupeMargin = 14;
     int _format;
     void (^_onSaved)(NSString*);
     NSButton *_btnCopy, *_btnSave, *_btnClose;
+    QWToastView* _toast;
 }
 - (instancetype)initWithImg:(const Img&)rgb
                        base:(NSString*)base
@@ -807,7 +878,41 @@ static const CGFloat kLoupeMargin = 14;
     [pb clearContents];
     if (png) [pb setData:png forType:NSPasteboardTypePNG];
     [pb setData:[rep TIFFRepresentation] forType:NSPasteboardTypeTIFF];
-    [self flash:TL("Copied to the clipboard")];
+    [self showToast:TL("Copied the result to the clipboard")];
+}
+
+// Centre of the result window, above the picture
+- (void)showToast:(NSString*)msg {
+    if (_toast) [_toast removeFromSuperview];
+    QWToastView* t = [[QWToastView alloc] initWithText:msg];
+    NSRect b = _win.contentView.bounds;
+    t.frame = NSMakeRect((b.size.width - t.frame.size.width) / 2,
+                         b.origin.y + b.size.height * 0.55, t.frame.size.width,
+                         t.frame.size.height);
+    t.alphaValue = 0;
+    [_win.contentView addSubview:t];
+    _toast = t;
+
+    __weak QWToastView* weakToast = t;
+    __weak QWResultSheet* weakSelf = self;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+        ctx.duration = 0.14;
+        weakToast.animator.alphaValue = 1;
+    } completionHandler:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            QWToastView* v = weakToast;
+            if (!v) return;
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+                ctx.duration = 0.32;
+                v.animator.alphaValue = 0;
+            } completionHandler:^{
+                [v removeFromSuperview];
+                QWResultSheet* sheet = weakSelf;
+                if (sheet && sheet->_toast == v) sheet->_toast = nil;
+            }];
+        });
+    }];
 }
 
 - (void)flash:(NSString*)msg {

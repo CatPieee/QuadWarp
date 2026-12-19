@@ -23,6 +23,7 @@ enum QwDrawKind {
     QW_DISC,        // filled circle
     QW_RING,        // ring, r is the radius, x2 the width
     QW_IMAGE,       // bitmap scaled into (x,y,w,h)
+    QW_ROUND,       // filled rectangle with rounded corners, r is the radius
     QW_TEXT         // text, align: 0 left 1 centre 2 right
 };
 
@@ -106,6 +107,8 @@ public:
     void suppressNextClick() { _suppressClick = true; }
 
     void note(const std::string& s) { setStatus(s); }
+    // A short confirmation over the canvas: rounded, translucent, fades out on its own.
+    void toast(const std::string& msg, bool ok = false);
 
     // The last successful warp, kept in memory so a front end can hand it to the
     // clipboard without going back to the file it just wrote.
@@ -155,6 +158,7 @@ private:
     void setStatus(std::string s);
     bool quad(float q[8]) const;
     void drawSidebar(std::vector<QwCmd>& out);
+    void drawToast(std::vector<QwCmd>& out);
     void drawLoupe(std::vector<QwCmd>& out);
     void refreshLoupe(const QwPt& target);
     void saveLoupeSpot();
@@ -168,6 +172,9 @@ private:
     Img _prevSrc;          // downscaled source for the preview
     Img _prev;             // preview result
     Img _lastOut;          // last warped image, for "copy the result"
+    std::string _toastMsg;
+    bool _toastOk = false;
+    double _toastAt = 0;
     std::string _path;     // source path, empty when the image came from the clipboard
     std::string _outBase;  // export name without extension
     std::string _status;

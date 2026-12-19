@@ -253,6 +253,24 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
                 DeleteObject(br);
                 break;
             }
+            case QW_ROUND: {
+                const int d = (int)(c.r * 2.f);
+                HRGN rgn = CreateRoundRectRgn((int)c.x, (int)c.y, (int)(c.x + c.w) + 1,
+                                              (int)(c.y + c.h) + 1, d, d);
+                const int saved = SaveDC(dc);
+                SelectClipRgn(dc, rgn);
+                RECT rc = {(LONG)c.x, (LONG)c.y, (LONG)(c.x + c.w), (LONG)(c.y + c.h)};
+                if ((c.color >> 24) != 255) {
+                    fillAlpha(dc, rc, c.color);
+                } else {
+                    HBRUSH br = CreateSolidBrush(col);
+                    FillRect(dc, &rc, br);
+                    DeleteObject(br);
+                }
+                RestoreDC(dc, saved);
+                DeleteObject(rgn);
+                break;
+            }
             case QW_FRAME: {
                 HPEN pen = CreatePen(PS_SOLID, 1, col);
                 HGDIOBJ oldPen = SelectObject(dc, pen);
@@ -523,7 +541,8 @@ void copyResult() {
         gUi->note(T("Nothing to copy yet: hit Warp first"));
         return;
     }
-    if (copyImageToClipboard(gUi->lastResult())) gUi->note(T("Copied the result to the clipboard"));
+    if (copyImageToClipboard(gUi->lastResult()))
+        gUi->toast(T("Copied the result to the clipboard"), true);
     else gUi->note(T("Could not copy the image"));
 }
 

@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 APP="$ROOT/QuadWarp.app"
 NAME="QuadWarp"
-VER="1.3.0"
+VER="1.3.1"
 
 echo "== compiling (universal arm64 + x86_64) =="
 mkdir -p "$ROOT/.obj"

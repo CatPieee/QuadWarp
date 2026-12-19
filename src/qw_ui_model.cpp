@@ -27,6 +27,7 @@ const QwColors& C() { return qwColors(); }
 
 const float kToolbarH = 46.f;
 const float kStatusH  = 28.f;
+const double kToastSeconds = 1.6;   // how long a confirmation stays on screen
 
 double nowSec() {
     using namespace std::chrono;
@@ -468,6 +469,10 @@ void QwUi::refreshPreview() {
 }
 
 void QwUi::tick() {
+    if (!_toastMsg.empty()) {
+        if (nowSec() - _toastAt > kToastSeconds) _toastMsg.clear();
+        _dirty = true;   // the fade needs a few frames even when nothing else moves
+    }
     if (_previewDirty && nowSec() >= _previewAt) refreshPreview();
     if (sidebarVisible()) ensureThumbs();
 }
@@ -946,9 +951,19 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
         std::string name = listName(i);
         const float textX = tx + thumb + 10;
         const float colW = _rList.x + _rList.w - 30 - textX;
-        while (name.size() > 4 && colW > 10 && textW(name.c_str(), 12.f) > colW) {
-            const size_t cut = name.size() / 2;
-            name = name.substr(0, cut - 1) + "..." + name.substr(cut + 1);
+        // Elide from the middle, keeping the extension: the old version swapped three
+        // characters for three dots, so a long name never got shorter and this looped
+        // forever on files such as "invoice-january_rectified.png".
+        if (colW > 10 && textW(name.c_str(), 12.f) > colW) {
+            const size_t dot = name.rfind('.');
+            std::string base = name, ext;
+            if (dot != std::string::npos && dot > 0 && name.size() - dot <= 6) {
+                base = name.substr(0, dot);
+                ext = name.substr(dot);
+            }
+            while (base.size() > 1 && textW((base + "..." + ext).c_str(), 12.f) > colW)
+                base.pop_back();
+            if (base.size() > 1) name = base + "..." + ext;
         }
         text(textX, y + 10, name.c_str(), 12.f, C().sideText, 0);
         char sub[64];
@@ -962,6 +977,79 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
             text(cx, cy - 7, "v", 10.f, 0xFF10220F, 1);
         }
     }
+}
+
+void QwUi::toast(const std::string& msg, bool ok) {
+    _toastMsg = msg;
+    _toastOk = ok;
+    _toastAt = nowSec();
+    _dirty = true;
+}
+
+// A confirmation in the middle of the canvas: dark rounded panel, a green tick when it
+// is good news, and a soft fade at the end so it never just blinks out.
+void QwUi::drawToast(std::vector<QwCmd>& out) {
+    if (_toastMsg.empty()) return;
+    const double age = nowSec() - _toastAt;
+    if (age < 0) return;
+    float a = 1.f;
+    const double fade = 0.35;
+    if (age > kToastSeconds - fade)
+        a = clampf((float)((kToastSeconds - age) / fade), 0.f, 1.f);
+    if (a <= 0.01f) return;
+
+    const float size = 15.f;
+    const float r = 14.f;
+    const float padX = 24.f, padY = 16.f;
+    const float tW = textW(_toastMsg.c_str(), size);
+    const float icon = _toastOk ? 22.f : 0.f;
+    const float gap = _toastOk ? 10.f : 0.f;
+    float w = tW + icon + gap + padX * 2;
+    w = std::min(w, (float)_w - 80.f);
+    const float h = size + padY * 2;
+
+    // Sits a little above the middle: the photo usually fills the centre.
+    const float x = ((float)_w - w) * 0.5f;
+    const float y = (float)_h * 0.40f;
+    const auto A = [&](uint32_t c, int alpha) {
+        return (c & 0x00FFFFFFu) | ((uint32_t)(alpha * a) << 24);
+    };
+
+    QwCmd shadow; shadow.kind = QW_ROUND;
+    shadow.x = x; shadow.y = y + 2; shadow.w = w; shadow.h = h; shadow.r = r;
+    shadow.color = 0x33000000;   // a soft drop, so it reads on a white photo too
+    out.push_back(shadow);
+    QwCmd bg; bg.kind = QW_ROUND;
+    bg.x = x; bg.y = y; bg.w = w; bg.h = h; bg.r = r;
+    bg.color = A(0x1C1C1E, 235);
+    out.push_back(bg);
+
+    float contentW = tW + icon + gap;
+    float cx = x + (w - contentW) * 0.5f;
+    if (_toastOk) {
+        QwCmd disc; disc.kind = QW_DISC;
+        disc.x = cx + icon * 0.5f; disc.y = y + h * 0.5f; disc.r = icon * 0.5f;
+        disc.color = A(0x30D158, 255);
+        out.push_back(disc);
+        // The tick is two strokes rather than a glyph so it keeps its shape at any
+        // size and does not depend on the font the platform picked.
+        const auto tickSeg = [&](float ax, float ay, float bx, float by) {
+            QwCmd seg; seg.kind = QW_LINE;
+            seg.x = disc.x + ax; seg.y = disc.y + ay;
+            seg.x2 = disc.x + bx; seg.y2 = disc.y + by;
+            seg.r = 2.2f;
+            seg.color = A(0x0A240F, 255);
+            out.push_back(seg);
+        };
+        tickSeg(-4.6f, 0.4f, -1.2f, 3.8f);
+        tickSeg(-1.2f, 3.8f, 5.0f, -3.6f);
+        cx += icon + gap;
+    }
+    QwCmd t; t.kind = QW_TEXT;
+    t.text = _toastMsg; t.size = size; t.align = 0;
+    t.x = cx; t.y = y + (h - size) * 0.5f;
+    t.color = A(0xF5F5F7, 255);
+    out.push_back(t);
 }
 
 void QwUi::wheel(float dy, float x, float y) {
@@ -1193,6 +1281,7 @@ void QwUi::build(std::vector<QwCmd>& out) {
     drawLoupe(out);
     drawSidebar(out);
     if (_chOpen) chooserDraw(out);
+    drawToast(out);   // last, so nothing paints over it
 }
 
 // ---------------------------------------------------------------- built-in file picker

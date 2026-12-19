@@ -10,7 +10,7 @@
 
 | 平台 | 文件 | 拿到之后 |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.3.0-macOS.dmg` | 双击挂载 → 把 **QuadWarp** 拖进「应用程序」→ 打开 |
+| **macOS 11+** | `QuadWarp-1.3.1-macOS.dmg` | 双击挂载 → 把 **QuadWarp** 拖进「应用程序」→ 打开 |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | 解压双击 `QuadWarp.exe`，用法见[平台说明](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`，用法见[平台说明](docs/platforms.md) |
 
@@ -155,7 +155,7 @@ qwctl warp page.png --corners 120,80,980,60,1000,720,110,700 --out page_out.png
 
 `⌘I` 重新智能识别，`⌘N` 新建清空，`R` 全部重来，方向键微调点位，右键删点。
 
-结果窗口里：`回车` 保存，`⌘C`（Windows/Linux 是 `Ctrl+C`）直接把结果图片复制走，`Esc` 不保存直接关掉。
+结果窗口里：`回车` 保存，`⌘C`（Windows/Linux 是 `Ctrl+C`）直接把结果图片复制走，复制成功时窗口正中会淡出一个半透明的提示条，`Esc` 不保存直接关掉。
 
 详细说明见 [`docs/manual.md`](docs/manual.md)。
 

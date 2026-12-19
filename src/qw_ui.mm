@@ -139,6 +139,8 @@ static NSTextField* mkNumberField(id target) {
 - (void)setImage:(const Img&)img;
 - (void)clearImage;
 - (void)fit;
+- (void)autoFitIfNeeded;
+- (NSRect)imageRectInView;   // where the photo is drawn, in view points (self test)
 - (void)setQuad:(const float[8])q;
 - (void)clearPoints;
 - (void)undoLast;
@@ -170,6 +172,7 @@ static NSTextField* mkNumberField(id target) {
     NSPoint _pressPos;
     NSInteger _pressHit;
     BOOL _didFit;
+    BOOL _autoFit;          // still showing the whole image, so a resize may re-fit
     NSPoint _loupeOrg;      // top-left of the magnifier, in view points
     BOOL _loupePlaced;      // NO until it is dragged for the first time
     NSPoint _loupeGrab;     // where inside the box the drag started
@@ -234,6 +237,7 @@ static NSTextField* mkNumberField(id target) {
     self.needsDisplay = YES;
 }
 - (void)fit {
+    _autoFit = YES;
     if (!_cg || self.bounds.size.width < 10) return;
     CGFloat aw = self.bounds.size.width, ah = self.bounds.size.height;
     CGFloat iw = CGImageGetWidth(_cg), ih = CGImageGetHeight(_cg);
@@ -242,6 +246,18 @@ static NSTextField* mkNumberField(id target) {
     _ox = (aw - iw * _scale) / 2;
     _oy = (ah - ih * _scale) / 2;
     self.needsDisplay = YES;
+}
+// Called whenever the canvas changes size: the preview panel appearing, the batch list
+// opening or the window being resized all shrink the canvas, and an image fitted to the
+// old width would end up pushed off centre and half hidden behind the panel.
+- (void)autoFitIfNeeded {
+    if (!_autoFit || !_cg) return;
+    if (self.bounds.size.width < 10 || self.bounds.size.height < 10) return;
+    [self fit];
+}
+- (NSRect)imageRectInView {
+    if (!_cg) return NSZeroRect;
+    return NSMakeRect(_ox, _oy, CGImageGetWidth(_cg) * _scale, CGImageGetHeight(_cg) * _scale);
 }
 - (void)pushUndo {
     [_undo addObject:[_pts copy]];
@@ -323,6 +339,7 @@ static NSTextField* mkNumberField(id target) {
         return;
     }
     if (e.modifierFlags & NSEventModifierFlagOption) {
+        _autoFit = NO;
         _drag = 2;
         _pressPos = pos;
         [[NSCursor closedHandCursor] set];
@@ -384,6 +401,7 @@ static NSTextField* mkNumberField(id target) {
     NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
     _pressPos = pos;
     _pressHit = [self hitTestPoint:pos];
+    _autoFit = NO;
     _drag = 2;
     [[NSCursor closedHandCursor] set];
 }
@@ -426,6 +444,7 @@ static NSTextField* mkNumberField(id target) {
     if (dy == 0) return;
     NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
     NSPoint before = [self toImage:pos];
+    _autoFit = NO;
     CGFloat factor = e.hasPreciseScrollingDeltas ? exp(dy * 0.010) : exp(dy * 0.10);
     CGFloat ns = MIN(MAX(_scale * factor, 0.02), 60.0);
     _scale = ns;
@@ -596,9 +615,30 @@ static NSString* const kLoupeDy = @"LoupeDY";
 static const CGFloat kLoupeSize = 150;
 static const CGFloat kLoupeMargin = 14;
 
+// Default spot: the canvas corner furthest from whatever the loupe is looking at, so it
+// does not cover the corner or the handle the user is working on. Bottom-right when idle.
 - (CGPoint)defaultLoupeOrg {
-    return CGPointMake(self.bounds.size.width - kLoupeSize - kLoupeMargin,
-                       self.bounds.size.height - kLoupeSize - kLoupeMargin);
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    CGFloat x0 = kLoupeMargin, x1 = w - kLoupeSize - kLoupeMargin;
+    CGFloat y0 = kLoupeMargin, y1 = h - kLoupeSize - kLoupeMargin;
+    NSPoint t;
+    BOOL have = NO;
+    if (_sel >= 0 && _sel < (NSInteger)_pts.count) { t = _pts[_sel].pointValue; have = YES; }
+    else if (_hoverValid) { t = _hover; have = YES; }
+    if (!have || _scale <= 0) return CGPointMake(x1, y1);
+    NSPoint tv = NSMakePoint(_ox + t.x * _scale, _oy + t.y * _scale);
+    const CGFloat xs[2] = { x0, x1 }, ys[2] = { y0, y1 };
+    CGFloat best = -1;
+    CGPoint bc = CGPointMake(x1, y1);
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            CGFloat dx = (xs[i] + kLoupeSize * 0.5) - tv.x;
+            CGFloat dy = (ys[j] + kLoupeSize * 0.5) - tv.y;
+            CGFloat d = dx * dx + dy * dy;
+            if (d > best) { best = d; bc = CGPointMake(xs[i], ys[j]); }
+        }
+    }
+    return bc;
 }
 
 - (CGRect)loupeBox {
@@ -1218,6 +1258,16 @@ static const int kRatioCount = 11;
     clickAt(398, 1781);
     report(_canvas.pointCount == 4, @"Four simulated clicks give exactly four points");
     report(!_panel.hidden, @"Preview panel appears once the four points are set");
+    // The panel takes width away from the canvas, so the photo has to be re-fitted around it
+    NSRect ir = [_canvas imageRectInView];
+    NSRect cvr = _canvas.bounds;
+    report(NSMinX(ir) >= -0.5 && NSMaxX(ir) <= NSWidth(cvr) + 0.5 &&
+           NSMinY(ir) >= -0.5 && NSMaxY(ir) <= NSHeight(cvr) + 0.5,
+           @"The photo stays inside the canvas, clear of the preview panel");
+    report(fabs((NSMinX(ir) + NSMaxX(ir)) * 0.5 - NSMidX(cvr)) < 2.0 &&
+           fabs((NSMinY(ir) + NSMaxY(ir)) * 0.5 - NSMidY(cvr)) < 2.0,
+           @"The fitted photo is centred in the canvas");
+    report(_panel.frame.origin.x + 0.5 >= NSMaxX(ir), @"Preview panel starts where the photo ends");
     NSSize os = [self outSize];
     report(os.width > 1000 && os.height > 1000, @"Automatic size estimate is sane");
 
@@ -1279,8 +1329,14 @@ static const int kRatioCount = 11;
     [self doDetect:nil];
     NSSize cb = _canvas.bounds.size;
     NSRect loupeStart = [_canvas loupeBox];
-    report(loupeStart.origin.x > cb.width - 200 && loupeStart.origin.y > cb.height - 200,
-           @"Magnifier starts in the bottom-right corner");
+    report(loupeStart.size.width > 100 && NSMaxX(loupeStart) <= cb.width + 0.5 &&
+           NSMaxY(loupeStart) <= cb.height + 0.5,
+           @"Magnifier starts inside the canvas");
+    // it parks itself in the corner furthest from the point it is enlarging, never on top of it
+    clickAt(1300, 1000);
+    NSRect box2 = [_canvas loupeBox];
+    NSPoint mid = NSMakePoint(1300 * sc + ox, 1000 * sc + oy);
+    report(!NSPointInRect(mid, box2), @"The magnifier keeps clear of the point being looked at");
     NSPoint from = NSMakePoint(loupeStart.origin.x + 40, loupeStart.origin.y + 40);
     NSPoint to = NSMakePoint(120, 120);
     NSInteger before = _canvas.pointCount;
@@ -1835,20 +1891,31 @@ static BOOL systemPrefersDark(void) {
 - (void)layoutAll {
     NSSize sz = _win.contentView.bounds.size;
     _toolbar.frame = NSMakeRect(0, sz.height - 44, sz.width, 44);
-    CGFloat panelW = _panel.hidden ? 0 : 336;
     CGFloat listW = _listPane.hidden ? 0 : 236;
+    // The preview takes 30% of the window but never less than 288: a fixed 336 squeezed the
+    // photo on smaller screens. Below that the panel steps aside instead of covering the image.
+    CGFloat wantW = MIN(336, MAX(288, sz.width * 0.30));
+    BOOL squeeze = (sz.width - listW - wantW) < 560;
+    CGFloat panelW = (_panel.hidden || squeeze) ? 0 : wantW;
     CGFloat listH = sz.height - 44 - 26;
     const CGFloat headH = 34;      // strip above the list: title and progress bar
     _listPane.frame = NSMakeRect(0, 26, listW, listH - headH);
     _listHead.frame = NSMakeRect(12, 26 + listH - headH + 12, listW - 24, 17);
     _listBar.frame = NSMakeRect(12, 26 + listH - headH + 4, listW - 24, 3);
+    NSSize oldCanvas = _canvas.frame.size;
     _canvas.frame = NSMakeRect(listW, 26, sz.width - panelW - listW, sz.height - 44 - 26);
     _panel.frame = NSMakeRect(sz.width - panelW, 26, panelW, sz.height - 44 - 26);
     CGFloat panelH = sz.height - 44 - 26;
-    _preview.frame = NSMakeRect(12, 40, panelW - 24, panelH - 40 - 40);
-    _prevInfo.frame = NSMakeRect(12, 12, panelW - 24, 18);
-    _prevCap.frame = NSMakeRect(12, panelH - 28, panelW - 24, 18);
+    if (panelW > 0) {
+        _preview.frame = NSMakeRect(12, 40, panelW - 24, panelH - 40 - 40);
+        _prevInfo.frame = NSMakeRect(12, 12, panelW - 24, 18);
+        _prevCap.frame = NSMakeRect(12, panelH - 28, panelW - 24, 18);
+    }
+    _preview.hidden = _prevInfo.hidden = _prevCap.hidden = squeeze;
     _status.frame = NSMakeRect(12, 6, sz.width - 400, 16);
+
+    if (oldCanvas.width != _canvas.frame.size.width || oldCanvas.height != _canvas.frame.size.height)
+        [_canvas autoFitIfNeeded];
 
     // The two on/off options live in the View menu, so the bar is all buttons.
 

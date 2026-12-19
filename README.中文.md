@@ -10,7 +10,7 @@
 
 | 平台 | 文件 | 拿到之后 |
 | --- | --- | --- |
-| **macOS 11+** | `QuadWarp-1.5.0-macOS.dmg` | 双击挂载 → 把 **QuadWarp** 拖进「应用程序」→ 打开 |
+| **macOS 11+** | `QuadWarp-1.5.1-macOS.dmg` | 双击挂载 → 把 **QuadWarp** 拖进「应用程序」→ 打开 |
 | Windows 10/11 | `quadwarp-windows-x64.zip` | 解压双击 `QuadWarp.exe`，用法见[平台说明](docs/platforms.md) |
 | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | 解压后 `./QuadWarp`，用法见[平台说明](docs/platforms.md) |
 

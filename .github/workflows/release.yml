@@ -29,7 +29,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.5.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.5.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -39,7 +39,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.5.0: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
+            New in 1.5.1: the photo is re-fitted whenever the canvas changes shape, so it stays centred in the view and clear of the preview panel; the panel now takes 30% of the window (288-336 px) and steps aside on small windows instead of squeezing the image. Also in this build: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -84,7 +84,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.5.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.5.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -94,7 +94,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.5.0: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
+            New in 1.5.1: the photo is re-fitted whenever the canvas changes shape, so it stays centred in the view and clear of the preview panel; the panel now takes 30% of the window (288-336 px) and steps aside on small windows instead of squeezing the image. Also in this build: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.
@@ -138,7 +138,7 @@ jobs:
 
             | Platform | File | How to use |
             |---|---|---|
-            | macOS 11+ | `QuadWarp-1.5.0-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
+            | macOS 11+ | `QuadWarp-1.5.1-macOS.dmg` | Double-click to mount, drag QuadWarp into Applications |
             | Windows 10/11 | `quadwarp-windows-x64.zip` | Unzip, run `QuadWarp.exe`, nothing to install |
             | Linux x86_64 | `quadwarp-linux-x86_64.tar.gz` | Untar, run `./QuadWarp` (needs libX11 / freetype / fontconfig) |
 
@@ -148,7 +148,7 @@ jobs:
 
             Light and dark themes follow the system appearance and flip live: `--theme auto|light|dark`.
 
-            New in 1.5.0: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
+            New in 1.5.1: the photo is re-fitted whenever the canvas changes shape, so it stays centred in the view and clear of the preview panel; the panel now takes 30% of the window (288-336 px) and steps aside on small windows instead of squeezing the image. Also in this build: batch progress is remembered — reopen a folder and the finished pages are still ticked, the list resumes on the first one left to do, and a deleted result puts that page back in the queue. Finishing an image now offers "Save & next" (Return) and "Copy & next" (Cmd+C), so one key both exports the result and moves on. Also in this build: magnetic corners (Shift+Cmd+S), the "copied" toast in the middle of the window, Cmd+C copying the result, Esc closing the result window, the batch list with thumbnails and a progress bar, smart detect, undo, magnifier, themes and the language switch.
 
             - The macOS build is not notarised. If the first launch says the developer cannot be verified, right-click the app, then Open.
             - Windows may show SmartScreen: More info, then Run anyway.

@@ -3,7 +3,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-VER="1.5.0"
+VER="1.5.1"
 APP_NAME="QuadWarp"
 APP="$ROOT/QuadWarp.app"
 OUT_DIR="$ROOT/dist"

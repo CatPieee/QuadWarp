@@ -29,6 +29,7 @@ const QwColors& C() { return qwColors(); }
 const float kToolbarH = 46.f;
 const float kStatusH  = 28.f;
 const double kToastSeconds = 1.6;   // how long a confirmation stays on screen
+const double kSnapMarkSeconds = 1.0;  // how long the "snapped here" brackets stay up
 
 double nowSec() {
     using namespace std::chrono;
@@ -95,7 +96,7 @@ void QwUi::layout() {
 
     struct { QwRect* r; const char* label; } btns[] = {
         {&_rOpen, T("Open")}, {&_rPaste, T("Paste")}, {&_rNew, T("New")}, {&_rDetect, T("Detect")},
-        {&_rSnap, T("Snap")}, {&_rWarp, T("Warp")}, {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
+        {&_rSnap, snapLabel()}, {&_rWarp, T("Warp")}, {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
     };
     float x = 12, y = 9, hgt = 28;
     for (auto& b : btns) {
@@ -396,10 +397,16 @@ void QwUi::setSnap(bool on) {
     _dirty = true;
 }
 
+// The toggle's own state is in its label: a border alone was too easy to miss in the
+// light theme, and "is it on or off?" was the question that kept coming up.
+const char* QwUi::snapLabel() const { return _snapOn ? T("Snap: On") : T("Snap: Off"); }
+
 // Pulls a point in image pixels onto the nearest strong corner. The search radius is
 // fixed on screen (14 px) and converted, so the magnet feels the same at any zoom.
-bool QwUi::snapPointToCorner(float& ix, float& iy) const {
-    if (!_snapOn || !_corners.ok()) return false;
+// `invert` is the Cmd/Ctrl override: it flips the toggle for this one call and never
+// touches the saved preference.
+bool QwUi::snapPointToCorner(float& ix, float& iy, bool invert) const {
+    if (_snapOn == invert || !_corners.ok()) return false;
     float s, ox, oy;
     fitParams(s, ox, oy);
     if (s <= 0.f) return false;
@@ -409,6 +416,25 @@ bool QwUi::snapPointToCorner(float& ix, float& iy) const {
     ix = sx;
     iy = sy;
     return true;
+}
+
+void QwUi::setSnapFightDelay(double sec) {
+    _snapFight.need = sec < 0.0 ? 0.0 : sec;
+}
+
+int QwUi::snapMark() const {
+    return (_snapMark >= 0 && _snapMark < (int)_pts.size()) ? _snapMark : -1;
+}
+
+void QwUi::markSnap(int idx) {
+    _snapMark = idx;
+    _snapMarkAt = nowSec();
+    _dirty = true;
+}
+
+QwPt QwUi::pointAt(int i) const {
+    if (i < 0 || i >= (int)_pts.size()) return QwPt();
+    return _pts[i];
 }
 
 void QwUi::detect() {
@@ -516,6 +542,10 @@ void QwUi::tick() {
         if (nowSec() - _toastAt > kToastSeconds) _toastMsg.clear();
         _dirty = true;   // the fade needs a few frames even when nothing else moves
     }
+    if (_snapMark >= 0 && nowSec() - _snapMarkAt > kSnapMarkSeconds) {
+        _snapMark = -1;
+        _dirty = true;
+    }
     if (_previewDirty && nowSec() >= _previewAt) refreshPreview();
     if (sidebarVisible()) ensureThumbs();
 }
@@ -619,7 +649,8 @@ void QwUi::mouseMove(float x, float y) {
     }
 }
 
-void QwUi::mouseDown(float x, float y, bool right, bool) {
+void QwUi::mouseDown(float x, float y, bool right, bool cmd) {
+    _snapFight.reset();             // every press starts with the magnet armed
     if (_suppressClick) {           // The click that activates the window only activates it, no point is placed
         _suppressClick = false;
         _drag = -1;
@@ -704,7 +735,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
         return;
     }
     if (_pts.size() < 4) {
-        addPoint(x, y);
+        addPoint(x, y, cmd);
         _sel = (int)_pts.size() - 1;
         _drag = _sel;
         _dragX = x;
@@ -715,17 +746,19 @@ void QwUi::mouseDown(float x, float y, bool right, bool) {
     _dirty = true;
 }
 
-void QwUi::addPoint(float sx, float sy) {
+void QwUi::addPoint(float sx, float sy, bool cmd) {
     pushUndo();
     QwPt p;
     screenToImg(sx, sy, p.x, p.y);
-    snapPointToCorner(p.x, p.y);
+    const bool snapped = (_snapOn != cmd) && snapPointToCorner(p.x, p.y);   // Cmd/Ctrl places this one freely
     clampPoint(p);
     _pts.push_back(p);
+    if (snapped) markSnap((int)_pts.size() - 1);
+    else _snapMark = -1;                 // this one was placed by hand: no brackets to show
     pointsChanged();
 }
 
-void QwUi::mouseDrag(float x, float y) {
+void QwUi::mouseDrag(float x, float y, bool cmd) {
     if (_drag == -3) {          // moving the magnifier
         const float size = 150.f, margin = 14.f;
         float defX = _rCanvas.x + _rCanvas.w - size - margin;
@@ -745,9 +778,25 @@ void QwUi::mouseDrag(float x, float y) {
         return;
     }
     if (_drag >= 0 && _drag < (int)_pts.size()) {
-        QwPt p;
-        screenToImg(x, y, p.x, p.y);
-        snapPointToCorner(p.x, p.y);
+        QwPt raw, p;
+        screenToImg(x, y, raw.x, raw.y);
+        p = raw;
+        // The magnet, unless Cmd/Ctrl flips it for this drag or it already gave up on it.
+        bool held = false;
+        float off = 0.f;
+        if (_snapOn != cmd && !_snapFight.released && snapPointToCorner(p.x, p.y)) {
+            held = true;
+            float psx, psy;
+            imgToScreen(p.x, p.y, psx, psy);
+            off = std::hypot(psx - x, psy - y);   // how far the magnet pulled it, on screen
+        }
+        if (held) markSnap(_drag);
+        else if (_snapMark == _drag) _snapMark = -1;
+        if (_snapFight.update(held, off, x, y, nowSec())) {
+            p = raw;                              // it let go: back under the pointer
+            _snapMark = -1;
+            toast(T("Magnet let go: this point follows the pointer"));
+        }
         clampPoint(p);
         _pts[_drag] = p;
         _dragX = x;
@@ -765,6 +814,7 @@ void QwUi::mouseDrag(float x, float y) {
 }
 
 void QwUi::mouseUp(float x, float y) {
+    _snapFight.reset();        // the next drag starts with the magnet armed again
     if (_drag == -3) {
         const QwRect r = loupeRect();       // re-clamp, then remember the spot
         const float size = 150.f, margin = 14.f;
@@ -796,8 +846,8 @@ void QwUi::mouseUp(float x, float y) {
                 case 3: detect(); break;
                 case 4:
                     setSnap(!_snapOn);
-                    setStatus(_snapOn ? T("Snap on: corners grab the point")
-                                      : T("Snap off: points follow the pointer"));
+                    setStatus(_snapOn ? T("Snap on: corners grab the point (hold Cmd/Ctrl to place one freely)")
+                                      : T("Snap off: points follow the pointer (hold Cmd/Ctrl to snap one)"));
                     break;
                 case 5: {
                     std::string p, e;
@@ -1257,6 +1307,26 @@ void QwUi::build(std::vector<QwCmd>& out) {
             disc.r = sel ? 6.5f : 5.f; disc.color = C().accent;
             out.push_back(disc);
         }
+
+        // Four corner brackets around the point the magnet just landed on. It answers
+        // "did that snap?" at a glance -- no line of text, nothing to dismiss -- and
+        // expires by itself a second later, so it never turns into clutter.
+        if (_snapMark >= 0 && _snapMark < (int)_pts.size()) {
+            float sx, sy;
+            imgToScreen(_pts[_snapMark].x, _pts[_snapMark].y, sx, sy);
+            const float R = 13.f, arm = 5.f;
+            const float dir[4][2] = {{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}};
+            for (int k = 0; k < 4; k++) {
+                const float cx = sx + dir[k][0] * R, cy = sy + dir[k][1] * R;
+                QwCmd h; h.kind = QW_LINE; h.color = C().accent; h.r = 2.f;
+                h.x = cx; h.y = cy;
+                h.x2 = cx - dir[k][0] * arm; h.y2 = cy;
+                out.push_back(h);
+                QwCmd v = h;
+                v.x2 = cx; v.y2 = cy - dir[k][1] * arm;
+                out.push_back(v);
+            }
+        }
     } else {
         float cx = _rCanvas.x + _rCanvas.w * 0.5f, cy = _rCanvas.y + _rCanvas.h * 0.5f;
         text(cx, cy - 30, T("Click Open (Ctrl+O) in the top-left corner to pick an image"), 15, C().panelSub, 1);
@@ -1296,7 +1366,7 @@ void QwUi::build(std::vector<QwCmd>& out) {
     // toolbar buttons
     struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
         {_rOpen, T("Open"), 0, false}, {_rPaste, T("Paste"), 1, false}, {_rNew, T("New"), 2, false},
-        {_rDetect, T("Detect"), 3, false}, {_rSnap, T("Snap"), 4, !_src.ok()},
+        {_rDetect, T("Detect"), 3, false}, {_rSnap, snapLabel(), 4, !_src.ok()},
         {_rWarp, T("Warp"), 5, _pts.size() != 4},
         {_rClear, T("Clear"), 6, _pts.empty()}, {_rFit, T("Fit"), 7, !_src.ok()},
     };

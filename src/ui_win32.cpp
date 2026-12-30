@@ -36,6 +36,10 @@ QwUi* gUi = nullptr;
 HWND gWnd = nullptr;
 bool gFirstActivate = true;
 
+// Ctrl held: the model flips the magnet for this one point (the tooltip on the Snap
+// button says so). Polled rather than taken from wParam so button and drag agree.
+bool cmdDown() { return (GetKeyState(VK_CONTROL) & 0x8000) != 0; }
+
 // ---------------- theme ----------------
 
 // Windows keeps the light/dark choice for apps in the registry; 0 means dark.
@@ -611,11 +615,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_LBUTTONDOWN:
-            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), false, false);
+            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), false, cmdDown());
             requestRedraw();
             return 0;
         case WM_RBUTTONDOWN:
-            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), true, false);
+            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), true, cmdDown());
             requestRedraw();
             return 0;
         case WM_LBUTTONUP:
@@ -628,7 +632,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SetCursor(LoadCursorW(nullptr, IDC_ARROW));
                 gUi->mouseMove((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
                 if (wp & MK_LBUTTON || wp & MK_RBUTTON)
-                    gUi->mouseDrag((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+                    gUi->mouseDrag((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), cmdDown());
                 requestRedraw();
             }
             return 0;

@@ -49,7 +49,8 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - Documents, invoices, whiteboards, monitors — anything with four corners
 - No moiré on printed halftones: output is 4× supersampled and then area-averaged down
 - Built-in detection: on load it looks for the most paper-like quadrilateral; above 90% confidence it is usually good to go as-is
-- Magnetic corners: drag or click a point and it jumps onto the nearest strong corner, so the handle lands exactly on the paper edge — toggle it in the toolbar or with `Shift+Cmd+S` (`Ctrl+Shift+S`)
+- Magnetic corners: drag or click a point and it jumps onto the nearest strong corner, so the handle lands exactly on the paper edge — toggle it in the toolbar, or with `Shift+Cmd+S` on macOS
+- Never fight the magnet: hold `Cmd` (`Ctrl`) to skip it for one point, and if a dragged point keeps being pulled back the magnet gives up on its own instead of forcing you into the toolbar
 - Fine tuning that actually lands on the line: draggable magnifier, arrow keys nudge a corner one pixel at a time, `Cmd/Ctrl+Z` undoes
 - Copy the result straight to the clipboard, or let it save next to the source
 - Remembers theme, language, output ratio, last folder and the magnifier spot between launches
@@ -175,7 +176,7 @@ Build and usage notes per platform: [`docs/platforms.md`](docs/platforms.md).
 
 `Ctrl+I` re-runs detection, `Ctrl+N` starts a new task, `R` clears the points, `F` fits the image to the window, `Delete` removes the selected point, arrow keys nudge the selected corner by one pixel (ten with `Shift`), right-drag pans, wheel zooms.
 
-**Snap** (toolbar, `Shift+Cmd+S`) is on by default: every new point and every dragged point is pulled onto the nearest strong corner within 14 screen pixels. Let go of the toggle when you need to place a point somewhere a corner does not exist.
+**Snap** (toolbar, `Shift+Cmd+S`) is on by default: every new point and every dragged point is pulled onto the nearest strong corner within 14 screen pixels. For the one point you want somewhere a corner does not exist, hold `Cmd` (`Ctrl`) instead of switching the toggle off — and if you keep dragging a point that the magnet keeps pulling back, it lets go by itself: a pointer that stays more than 4 px away from the corner and keeps moving for 0.45 s means you want to be somewhere else, so the rest of that drag ignores the magnet and a short confirmation fades in. The next drag is magnetic again.
 
 The result window also has **Copy image** (`⌘C` on macOS, `Ctrl+C` on Windows and Linux): the
 warped picture goes straight to the clipboard, ready to paste into a chat or a document. A soft

@@ -32,10 +32,21 @@ changes. The button left of the language switch cycles `Auto → Light → Dark`
 View menu carries the same three choices. `--theme dark`, `--theme light` or
 `--theme auto` pins it for one run.
 
-**Snap** (the button after **Detect**) keeps every point on the paper edge: a point you
-click or drag is pulled onto the nearest strong corner within 14 screen pixels. It is on
-by default and remembered between launches; switch it off (`Shift+Cmd+S` / Ctrl+Shift+S)
-when you need a point where no corner exists.
+**Snap** (the button after **Detect**, labelled `Snap: On` / `Snap: Off` so the state is
+never a guess) keeps every point on the paper edge: a point you click or drag is pulled
+onto the nearest strong corner within 14 screen pixels. It is on by default and remembered
+between launches.
+
+Three ways out of a corner you do not want:
+
+- **Hold `Cmd`** (Windows and Linux: `Ctrl`) while clicking or dragging: the magnet is
+  flipped for that one point only, and the toggle is left where it was.
+- **Fight it anyway**: if a dragged point keeps getting pulled back, the magnet lets go on
+  its own — a pointer that stays more than 4 px away from the corner and keeps moving for
+  0.45 s means you are aiming somewhere else, so the rest of that drag follows the pointer
+  and a short confirmation fades in. The next drag is magnetic again.
+- **Switch it off** in the toolbar (macOS also `Shift+Cmd+S`) when you want it off for a
+  whole page or a whole batch.
 
 On macOS the two on/off options (**Auto-detect on load**, **Live preview**) sit in the
 View menu; the toolbar keeps the buttons only.
@@ -131,7 +142,8 @@ drifts, which is what the fine-tuning is for.
 | Remove a point | right-click it, or select and press Delete |
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
-| Magnetic corners on/off | Shift+Cmd+S (Ctrl+Shift+S) |
+| Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
+| Skip the magnet for one point | hold Cmd (Ctrl) while clicking or dragging |
 | Warp | Return |
 | Save the result (result window) | Return |
 | Copy the result image (result window) | Cmd+C (Ctrl+C) |

@@ -14,6 +14,7 @@
 #include "qw_io.h"
 #include "qw_i18n.h"
 #include "qw_prefs.h"
+#include "qw_snap.h"
 #include "qw_ui_model.h"
 
 namespace fs = std::filesystem;
@@ -233,6 +234,120 @@ static void snapPass() {
     float x2 = 67.f, y2 = 56.f;
     check(!ui.snapPointToCorner(x2, y2) && x2 == 67.f && y2 == 56.f, "switching the magnet off leaves it alone");
     ui.setSnap(true);
+
+    // Cmd/Ctrl flips the toggle for one point only, and never touches the saved preference
+    float x3 = 67.f, y3 = 56.f;
+    check(!ui.snapPointToCorner(x3, y3, true) && x3 == 67.f && y3 == 56.f,
+          "the override places a point freely while the magnet is on");
+    check(ui.snapOn(), "and the toggle stays where it was");
+    ui.setSnap(false);
+    float x4 = 67.f, y4 = 56.f;
+    check(ui.snapPointToCorner(x4, y4, true) && std::fabs(x4 - 60.f) <= 2.5f,
+          "with the magnet off the override snaps for one point");
+
+    // the toggle says which way it is, so "is the magnet on?" never has to be guessed
+    auto hasText = [&](const char* want) {
+        std::vector<QwCmd> cmds;
+        ui.build(cmds);
+        for (auto& c : cmds)
+            if (c.kind == QW_TEXT && c.text == want) return true;
+        return false;
+    };
+    check(hasText(T("Snap: Off")), "the toolbar says the magnet is off");
+    ui.setSnap(true);
+    check(hasText(T("Snap: On")), "and says it is on again");
+}
+
+// The "fighting" timer in isolation: it must need both a pointer that stayed away and a
+// pointer that kept moving, and it must let go exactly once.
+static void fightPass() {
+    printf("\n-- the magnet gives up when the pointer fights it --\n");
+    QwSnapFight f;
+    check(!f.update(false, 0.f, 10, 10, 0.0), "a point following the pointer is no fight");
+    f.reset();
+    f.update(true, 2.f, 10, 10, 0.0);
+    check(!f.released, "a pointer aimed at the corner is no fight");
+    f.reset();
+    f.update(true, 8.f, 10, 10, 0.0);
+    check(!f.update(true, 8.f, 10, 10, 2.0), "holding still is no fight");
+    check(!f.released, "so the magnet stays armed");
+    f.reset();
+    f.update(true, 8.f, 10, 10, 0.0);
+    check(!f.update(true, 8.f, 14, 10, 0.2), "not before the delay is up");
+    check(f.update(true, 8.f, 16, 10, 1.2), "lets go once the delay is up and the pointer moved");
+    check(f.released, "and it stays let go");
+    check(!f.update(true, 8.f, 30, 10, 5.0), "it lets go only once");
+    f.reset();
+    check(!f.released, "a new drag arms it again");
+}
+
+// End to end through the model: Cmd/Ctrl places a point freely, and a pointer that keeps
+// pushing away from the corner takes the magnet away for the rest of that drag.
+static void magnetPass() {
+    printf("\n-- the magnet, through the model --\n");
+    Img page(320, 240, 1);
+    for (int y = 0; y < page.h; y++)
+        for (int x = 0; x < page.w; x++)
+            page.at(x, y)[0] = (x >= 60 && x < 260 && y >= 50 && y < 190) ? 245 : 40;
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    ui.setImage(std::move(page), "magnet", "");
+    ui.key(QW_KEY_R, false);          // drop whatever the detector put there
+
+    // Learn the screen <-> image mapping from two clicks, so the test does not need to
+    // know how the window lays itself out.
+    ui.setSnap(false);
+    ui.mouseDown(300, 240, false, false);
+    ui.mouseUp(300, 240);
+    ui.mouseDown(500, 300, false, false);
+    ui.mouseUp(500, 300);
+    check(ui.pointCount() == 2, "two clicks give the mapping");
+    const QwPt a = ui.pointAt(0), b = ui.pointAt(1);
+    const float kx = (b.x - a.x) / 200.f, ky = (b.y - a.y) / 60.f;
+    check(kx > 0.01f && ky > 0.01f, "the image maps onto the canvas");
+    // screen position of image (60, 50), the top-left corner of the page
+    const float cx = 300.f + (60.f - a.x) / kx;
+    const float cy = 240.f + (50.f - a.y) / ky;
+
+    // 1. the magnet is on: a click five pixels off the corner lands on it
+    ui.key(QW_KEY_R, false);
+    ui.setSnap(true);
+    ui.mouseDown(cx + 5, cy + 5, false, false);
+    ui.mouseUp(cx + 5, cy + 5);
+    const QwPt on = ui.pointAt(0);
+    check(std::fabs(on.x - 60.f) < 2.f && std::fabs(on.y - 50.f) < 2.f,
+          "a click near the corner is pulled onto it");
+    check(ui.snapMark() == 0, "and that corner is bracketed, so the snap is visible");
+
+    // 2. Cmd/Ctrl held: the same click stays where the pointer is
+    ui.key(QW_KEY_R, false);
+    ui.mouseDown(cx + 5, cy + 5, false, true);
+    ui.mouseUp(cx + 5, cy + 5);
+    const QwPt free = ui.pointAt(0);
+    check(free.x > 61.f && free.y > 51.f, "Cmd/Ctrl keeps that one point off the corner");
+    check(ui.snapMark() == -1, "a point placed by hand gets no brackets");
+
+    // 3. the pointer keeps pushing away: after the delay the magnet lets go, mid-drag
+    ui.key(QW_KEY_R, false);
+    ui.setSnapFightDelay(0.0);        // no sleeping in tests
+    ui.mouseDown(cx + 5, cy + 5, false, false);
+    for (int i = 1; i <= 6; i++) ui.mouseDrag(cx + 5 + i * 0.8f, cy + 5 + i * 0.5f);
+    check(ui.snapLetGo(), "the magnet lets go while the drag is still going on");
+    const QwPt went = ui.pointAt(0);
+    check(went.x > 61.f, "and the point follows the pointer again");
+    check(ui.snapMark() == -1, "the brackets go with the magnet");
+    ui.mouseUp(cx + 9.8f, cy + 8.f);
+    check(!ui.snapLetGo(), "releasing the mouse arms the magnet for the next drag");
+
+    // 4. one event is never enough: the first drag event only starts the clock
+    ui.key(QW_KEY_R, false);
+    ui.setSnapFightDelay(0.0);
+    ui.mouseDown(cx + 5, cy + 5, false, false);
+    ui.mouseDrag(cx + 9, cy + 8);
+    check(!ui.snapLetGo(), "the first drag event starts the clock but never lets go");
+    ui.mouseUp(cx + 9, cy + 8);
+    ui.setSnapFightDelay(0.45);
 }
 
 int main(int argc, char** argv) {
@@ -269,6 +384,8 @@ int main(int argc, char** argv) {
     batchPass(sample);
 
     snapPass();
+    fightPass();
+    magnetPass();
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

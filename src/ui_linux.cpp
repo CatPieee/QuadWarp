@@ -521,8 +521,12 @@ int main(int argc, char** argv) {
                     break;
                 case MotionNotify:
                     ui.mouseMove((float)ev.xmotion.x, (float)ev.xmotion.y);
-                    if (ev.xmotion.state & Button1Mask) ui.mouseDrag((float)ev.xmotion.x, (float)ev.xmotion.y);
-                    else if (ev.xmotion.state & Button3Mask) ui.mouseDrag((float)ev.xmotion.x, (float)ev.xmotion.y);
+                    // Ctrl flips the magnet for this one point, so a corner can be placed
+                    // freely without switching the toggle off.
+                    if (ev.xmotion.state & Button1Mask)
+                        ui.mouseDrag((float)ev.xmotion.x, (float)ev.xmotion.y, (ev.xmotion.state & ControlMask) != 0);
+                    else if (ev.xmotion.state & Button3Mask)
+                        ui.mouseDrag((float)ev.xmotion.x, (float)ev.xmotion.y);
                     break;
                 case ButtonPress:
                     if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
@@ -530,7 +534,7 @@ int main(int argc, char** argv) {
                                  (float)ev.xbutton.x, (float)ev.xbutton.y);
                     } else {
                         ui.mouseDown((float)ev.xbutton.x, (float)ev.xbutton.y,
-                                     ev.xbutton.button == Button3, false);
+                                     ev.xbutton.button == Button3, (ev.xbutton.state & ControlMask) != 0);
                     }
                     break;
                 case ButtonRelease:

@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "qw_core.h"
+#include "qw_snap.h"
 
 // ---- draw commands ----
 enum QwDrawKind {
@@ -99,8 +100,10 @@ public:
 
     // -- events
     void mouseMove(float x, float y);
-    void mouseDown(float x, float y, bool right, bool alt);
-    void mouseDrag(float x, float y);
+    // `cmd` is Cmd on macOS and Ctrl elsewhere: held down it inverts the magnet for that
+    // one point, so a corner can be placed freely without switching the magnet off.
+    void mouseDown(float x, float y, bool right, bool cmd);
+    void mouseDrag(float x, float y, bool cmd = false);
     void mouseUp(float x, float y);
     void wheel(float dy, float x, float y);
     void key(int code, bool ctrl);
@@ -109,8 +112,20 @@ public:
     // Magnetic corners: while a point is dragged it jumps to the nearest strong corner.
     void setSnap(bool on);
     bool snapOn() const { return _snapOn; }
-    // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it moved.
-    bool snapPointToCorner(float& ix, float& iy) const;
+    // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it
+    // moved. `invert` flips the toggle for this one call (the Cmd/Ctrl override).
+    bool snapPointToCorner(float& ix, float& iy, bool invert = false) const;
+    // How long the magnet may hold a dragged point against a pointer that keeps moving
+    // before it lets go for the rest of that drag. 0 releases as soon as the pointer is
+    // seen fighting; tests use it to avoid sleeping.
+    void setSnapFightDelay(double sec);
+    bool snapLetGo() const { return _snapFight.released; }   // the magnet gave up on this drag
+    // The corner the magnet is holding (or held a moment ago), for the little brackets
+    // that answer "did that snap?" without a line of text. -1 when nothing is marked.
+    int snapMark() const;
+
+    // One corner, in image pixels. Empty (0,0) when the index is out of range.
+    QwPt pointAt(int i) const;
 
     void note(const std::string& s) { setStatus(s); }
     // A short confirmation over the canvas: rounded, translucent, fades out on its own.
@@ -151,7 +166,7 @@ private:
     void imgToScreen(float ix, float iy, float& sx, float& sy) const;
     void screenToImg(float sx, float sy, float& ix, float& iy) const;
     int hitPoint(float sx, float sy) const;
-    void addPoint(float sx, float sy);
+    void addPoint(float sx, float sy, bool cmd);
     void clampPoint(QwPt& p) const;
     void detect();
     void rebuildCorners();                      // Harris map for the current image
@@ -159,7 +174,9 @@ private:
     void pointsChanged();
     void schedulePreview();
     void refreshPreview();
+    void markSnap(int idx);           // remember where the magnet landed, for the brackets
     float textW(const char* utf8, float size) const;
+    const char* snapLabel() const;    // "Snap: On" / "Snap: Off" on the toolbar button
 
 
     void setStatus(std::string s);
@@ -203,6 +220,9 @@ private:
 
     QwCorners _corners;      // magnetic snap target map, rebuilt per image
     bool _snapOn = true;
+    QwSnapFight _snapFight;  // gives up on the magnet when the pointer keeps fighting it
+    int _snapMark = -1;      // the corner the magnet just landed on, for the brackets
+    double _snapMarkAt = 0;  // when that happened; the brackets fade out on their own
 
     std::vector<QwPt> _pts;
     QwPt _hoverImg;                 // pointer in image pixels, for the magnifier

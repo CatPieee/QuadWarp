@@ -36,13 +36,14 @@ bash scripts/build.sh
 | `include/qw_io.h`, `src/qw_io.mm` | Image I/O on macOS: ImageIO decoding (HEIC/TIFF/WebP, EXIF orientation applied), PNG/JPEG encoding |
 | `src/qw_io_portable.cpp` | Image I/O on Windows/Linux: bundled stb headers, EXIF orientation parsed and applied by hand |
 | `include/qw_ui_model.h`, `src/qw_ui_model.cpp` | Platform-independent UI logic: layout, hit-testing, adding/dragging/removing points, zoom and pan, debounced preview, output size and ratio, default export naming, built-in file browser. Front ends only execute draw commands and forward events |
+| `include/qw_snap.h` | `QwSnapFight`: the "the pointer is fighting the magnet, let go" timer. Header-only and platform-free so the three front ends and the tests share one definition |
 | `include/qw_i18n.h`, `src/qw_i18n.cpp` | English/Chinese string table and language detection |
 | `src/qw_ui.mm` | macOS front end: AppKit. Canvas (zoom/pan/drag/loupe/drop), toolbar, live preview panel, result window, menus and shortcuts |
 | `src/ui_win32.cpp` | Windows front end: Win32 + GDI. Double buffering, system open dialog, `Ctrl+V` from CF_DIB, dropped files, DPI left to the system |
 | `src/ui_linux.cpp` | Linux front end: X11 + FreeType + fontconfig. Software framebuffer flushed with one `XPutImage`, fontconfig for the font |
 | `tools/qwctl.cpp` | Cross-platform CLI: detect / auto / warp, with ratio, size and JPEG options |
 | `tests/qw_test.cpp` | Algorithm regression test (cross-platform, see below) |
-| `tests/qw_ui_test.cpp` | UI model regression test: no window; detection on load, no point on the activating click, four clicks, Return export, naming rules, in both languages |
+| `tests/qw_ui_test.cpp` | UI model regression test: no window; detection on load, no point on the activating click, four clicks, Return export, naming rules, in both languages; the magnet's Cmd/Ctrl override and its "let go" timer, including end to end through `mouseDown`/`mouseDrag` |
 | `third_party/stb/` | stb_image, stb_image_write (public-domain single headers) |
 | `CMakeLists.txt` | CMake build: universal binary, icon, Info.plist, ad-hoc signing, ctest |
 | `resources/Info.plist.in` | Info.plist template |
@@ -88,6 +89,36 @@ two per tick, only for rows on screen, and cached for the session.
 | Nudge the selected point | arrow keys (Shift = 10 px) |
 | Zoom | wheel / trackpad |
 | Pan | right-drag, or Option + left-drag |
+| Skip the magnet for one point | Cmd (macOS) / Ctrl (Windows, Linux) while clicking or dragging |
+
+## Magnetic corners
+
+`buildCorners` scores a Harris response on a grid downscaled to ~1400 px on the long side,
+once per image; `snapToCorner` then looks for the strongest cell within 14 *screen* pixels
+(converted through the current zoom, so the magnet feels identical at any scale) and refuses
+weak responses, so a shadow or a ripple never grabs the pointer.
+
+Two things keep the magnet from becoming a trap:
+
+- **The Cmd/Ctrl override.** `snapPointToCorner(..., invert)` flips the toggle for one call.
+  It is a parameter and never a state change, because it must not touch the saved preference
+  — otherwise one held modifier would silently rewrite the user's setting.
+- **`QwSnapFight`.** While a point is dragged, `mouseDrag`/`mouseDragged` feed it how far the
+  magnet pulled (`off`, screen px) and where the pointer is. Holding still is not fighting:
+  after an imprecise click most people pause with the button down. So the magnet lets go only
+  when the pointer stayed more than `minOff` (4 px) away **and** kept moving more than
+  `minMove` (4 px) for `need` (0.45 s), and only once per drag; `mouseDown`/`mouseUp` arm it
+  again. The release puts the point back under the pointer immediately, so the feedback is
+  the movement itself plus a toast.
+
+`qw_ui.mm` keeps its own copy of the canvas logic rather than using `QwUi` (it predates the
+shared model), so both sides drive the same `QwSnapFight` — that is the reason the timer lives
+in a header instead of in one of the two implementations.
+
+While the magnet is on, a point that lands on a corner is bracketed for a second: four short
+accent arms around it (`snapMark`, `kSnapMarkSeconds`), drawn in `QwUi::build` and in the
+canvas' `drawRect:`. It is a visual echo rather than another toast, because it fires on every
+click and every drag; placing a point with Cmd/Ctrl or after the magnet gave up clears it.
 
 ## Tests
 
@@ -115,12 +146,15 @@ g++ -std=c++17 -O2 -Iinclude -o qwtest \
 ```
 
 UI self-test, driving the real window with synthetic mouse and keyboard events (point
-placement, preview, warp, new task):
+placement, preview, warp, new task, the magnet and its Cmd override):
 
 ```bash
 QW_SELFTEST=1 QW_SELFTEST_SHOT=/tmp/sheet.png \
   QuadWarp.app/Contents/MacOS/QuadWarp examples/before.jpg
 ```
+
+It is safe to run twice in a row: the magnifier offset it saves is cleared at the start,
+so a second run does not begin with the handle somewhere else.
 
 ## Debug switches
 

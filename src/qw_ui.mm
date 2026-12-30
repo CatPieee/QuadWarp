@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "qw_core.h"
+#include "qw_snap.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
 #include "qw_io.h"
@@ -132,6 +133,7 @@ static NSTextField* mkNumberField(id target) {
 @interface QWCanvas : NSView
 @property(nonatomic, copy) void (^onPtsChanged)(void);
 @property(nonatomic, copy) void (^onHint)(NSString*);
+@property(nonatomic, copy) void (^onToast)(NSString*);   // the short confirmation over the canvas
 @property(nonatomic, copy) NSSize (^sizeProvider)(void);
 @property(nonatomic, copy) void (^onOpenFiles)(NSArray<NSString*>*);
 @property(nonatomic, copy) void (^onReturn)(void);
@@ -149,11 +151,13 @@ static NSTextField* mkNumberField(id target) {
 - (const Img*)imagePtr;
 - (void)getQuad:(float[8])out;
 - (void)setSnapOn:(BOOL)on;
+- (NSInteger)snapMark;   // the bracketed corner, -1 when none (self test)
 @end
 
 @interface QWCanvas ()
 - (CGRect)loupeBox;
 - (CGPoint)defaultLoupeOrg;
+- (void)resetLoupeSpot;
 - (BOOL)magnifierVisible;
 @end
 
@@ -162,6 +166,8 @@ static NSTextField* mkNumberField(id target) {
     CGImageRef _cg;
     QwCorners _cornerMap;   // magnetic snap targets, rebuilt per image
     BOOL _snapOn;
+    QwSnapFight _fight;     // gives up on the magnet when the pointer keeps fighting it
+    NSInteger _snapMark;    // the corner the magnet just landed on, for the brackets
     NSMutableArray<NSValue*>* _pts;
     NSInteger _sel;
     CGFloat _scale, _ox, _oy;
@@ -188,6 +194,7 @@ static NSTextField* mkNumberField(id target) {
         _scale = 1;
         _drag = 0;
         _pressHit = -1;
+        _snapMark = -1;
         _cg = NULL;
         self.wantsLayer = YES;
         [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
@@ -205,9 +212,29 @@ static NSTextField* mkNumberField(id target) {
 
 - (void)setSnapOn:(BOOL)on { _snapOn = on; }
 
+- (NSInteger)snapMark {
+    return (_snapMark >= 0 && _snapMark < (NSInteger)_pts.count) ? _snapMark : -1;
+}
+
+// Four corner brackets around the point the magnet just landed on: it answers "did that
+// snap?" at a glance, no line of text, and takes itself down a second later.
+- (void)markSnap:(NSInteger)idx {
+    _snapMark = idx;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(expireSnap) object:nil];
+    [self performSelector:@selector(expireSnap) withObject:nil afterDelay:1.0];
+    self.needsDisplay = YES;
+}
+
+- (void)expireSnap {
+    if (_snapMark < 0) return;
+    _snapMark = -1;
+    self.needsDisplay = YES;
+}
+
 // Corner magnet: 14 points on screen, whatever the zoom, so it feels the same everywhere.
-- (NSPoint)snap:(NSPoint)p {
-    if (!_snapOn || !_cornerMap.ok() || _scale <= 0) return p;
+// Cmd flips the toggle for this one point (Option is already taken by panning).
+- (NSPoint)snap:(NSPoint)p invert:(BOOL)inv {
+    if (_snapOn == inv || !_cornerMap.ok() || _scale <= 0) return p;
     float sx = (float)p.x, sy = (float)p.y;
     if (!snapToCorner(_cornerMap, sx, sy, (float)(14.0 / _scale), sx, sy)) return p;
     if (fabs(sx - p.x) > 24.0 / _scale || fabs(sy - p.y) > 24.0 / _scale) return p;
@@ -219,6 +246,8 @@ static NSTextField* mkNumberField(id target) {
     if (_cg) CGImageRelease(_cg);
     _cg = ImgToCGImage(_img);
     buildCorners(_img, _cornerMap, 1400);   // a few milliseconds, once per image
+    _fight.reset();
+    _snapMark = -1;
     [_pts removeAllObjects];
     _sel = -1;
     [self fit];
@@ -286,6 +315,7 @@ static NSTextField* mkNumberField(id target) {
     [self pushUndo];
     [_pts removeAllObjects];
     _sel = -1;
+    _snapMark = -1;
     if (self.onPtsChanged) self.onPtsChanged();
     self.needsDisplay = YES;
 }
@@ -324,10 +354,7 @@ static NSTextField* mkNumberField(id target) {
     // The magnifier itself is a handle: grab it and drag it out of the way
     if ([self magnifierVisible] && CGRectContainsPoint([self loupeBox], pos)) {
         if (e.clickCount >= 2) {            // double-click puts it back in the corner
-            _loupePlaced = NO;
-            _loupeOrg = [self defaultLoupeOrg];
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDx];
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDy];
+            [self resetLoupeSpot];
             if (self.onHint) self.onHint(TL("Loupe back in the corner"));
             self.needsDisplay = YES;
             return;
@@ -350,14 +377,21 @@ static NSTextField* mkNumberField(id target) {
         _sel = idx;
         _drag = 1;
         _dragIdx = idx;
+        _fight.reset();                // every grab starts with the magnet armed
     } else if (_pts.count < 4) {
-        NSPoint p = [self snap:[self toImage:pos]];
+        const BOOL cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
+        NSPoint raw = [self toImage:pos];
+        NSPoint p = [self snap:raw invert:cmd];
+        const BOOL snapped = (p.x != raw.x || p.y != raw.y);
         p.x = MIN(MAX(p.x, 0), _img.w - 1);
         p.y = MIN(MAX(p.y, 0), _img.h - 1);
         [_pts addObject:[NSValue valueWithPoint:p]];
         _sel = (NSInteger)_pts.count - 1;
         _drag = 1;
         _dragIdx = _sel;
+        _fight.reset();
+        if (snapped) [self markSnap:_sel];
+        else _snapMark = -1;               // placed by hand: nothing to bracket
         if (self.onPtsChanged) self.onPtsChanged();
     } else {
         if (self.onHint) self.onHint(TL("Four corners placed: drag to fine-tune, Delete removes the selected point, R starts over"));
@@ -376,7 +410,28 @@ static NSTextField* mkNumberField(id target) {
         _loupeOrg = NSMakePoint(pos.x - _loupeGrab.x, pos.y - _loupeGrab.y);
         [self loupeBox];                    // clamps it inside the canvas
     } else if (_drag == 1) {
-        NSPoint p = [self snap:[self toImage:pos]];
+        NSPoint raw = [self toImage:pos];
+        NSPoint p = raw;
+        BOOL heldNow = NO;
+        const BOOL cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
+        if (!_fight.released) {                  // Cmd flips the magnet, and it may have given up
+            NSPoint s = [self snap:raw invert:cmd];
+            const BOOL held = (s.x != raw.x || s.y != raw.y);
+            float off = 0;
+            if (held) {
+                NSPoint sp = [self toScreen:s];
+                off = (float)hypot(sp.x - pos.x, sp.y - pos.y);   // how far the magnet pulled it
+                p = s;
+                heldNow = YES;
+            }
+            if (_fight.update(held, off, (float)pos.x, (float)pos.y, nowSec())) {
+                p = raw;                         // it let go: back under the pointer
+                heldNow = NO;
+                if (self.onToast) self.onToast(TL("Magnet let go: this point follows the pointer"));
+            }
+        }
+        if (heldNow) [self markSnap:_dragIdx];
+        else if (_snapMark == _dragIdx) _snapMark = -1;
         p.x = MIN(MAX(p.x, 0), _img.w - 1);
         p.y = MIN(MAX(p.y, 0), _img.h - 1);
         _pts[_dragIdx] = [NSValue valueWithPoint:p];
@@ -385,6 +440,7 @@ static NSTextField* mkNumberField(id target) {
     self.needsDisplay = YES;
 }
 - (void)mouseUp:(NSEvent*)e {
+    _fight.reset();                 // the next drag starts with the magnet armed again
     if (_drag == 3 && _loupePlaced) {
         CGPoint def = [self defaultLoupeOrg];
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -593,6 +649,25 @@ static NSTextField* mkNumberField(id target) {
         [n drawAtPoint:NSMakePoint(s.x + r + 3, s.y - r - 12) withAttributes:attrs];
     }
 
+    // Four corner brackets around the point the magnet just landed on: the answer to
+    // "did that snap?" without a line of text. markSnap: takes them down again.
+    if (_snapMark >= 0 && _snapMark < (NSInteger)_pts.count) {
+        NSPoint s = [self toScreen:_pts[_snapMark].pointValue];
+        const CGFloat R = 13, arm = 5;
+        const CGFloat dir[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        CGContextSetStrokeColorWithColor(ctx, COL(qwColors().accent).CGColor);
+        CGContextSetLineWidth(ctx, 2);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        for (int i = 0; i < 4; i++) {
+            const CGFloat cx = s.x + dir[i][0] * R, cy = s.y + dir[i][1] * R;
+            CGContextMoveToPoint(ctx, cx, cy);
+            CGContextAddLineToPoint(ctx, cx - dir[i][0] * arm, cy);
+            CGContextMoveToPoint(ctx, cx, cy);
+            CGContextAddLineToPoint(ctx, cx, cy - dir[i][1] * arm);
+        }
+        CGContextStrokePath(ctx);
+    }
+
     [self drawMagnifier:ctx];
 }
 
@@ -615,10 +690,18 @@ static NSString* const kLoupeDy = @"LoupeDY";
 static const CGFloat kLoupeSize = 150;
 static const CGFloat kLoupeMargin = 14;
 
+// Back to the default corner and forget the saved offset (double-click, and the self-test
+// needs it so a second run does not start from a moved handle).
+- (void)resetLoupeSpot {
+    _loupePlaced = NO;
+    _loupeOrg = [self defaultLoupeOrg];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDx];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDy];
+}
+
 // Default spot: the canvas corner furthest from whatever the loupe is looking at, so it
 // does not cover the corner or the handle the user is working on. Bottom-right when idle.
-- (CGPoint)defaultLoupeOrg {
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+- (CGPoint)defaultLoupeOrg {    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     CGFloat x0 = kLoupeMargin, x1 = w - kLoupeSize - kLoupeMargin;
     CGFloat y0 = kLoupeMargin, y1 = h - kLoupeSize - kLoupeMargin;
     NSPoint t;
@@ -1119,6 +1202,7 @@ static const CGFloat kLoupeMargin = 14;
 
 @interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate,
                                    NSTableViewDataSource, NSTableViewDelegate>
+- (void)showToast:(NSString*)msg;
 @end
 
 @implementation QWController {
@@ -1146,6 +1230,7 @@ static const CGFloat kLoupeMargin = 14;
     QWResultSheet* _result;
     NSMutableArray* _toolbarItems;
     NSString* _pendingPath;
+    QWToastView* _toast;    // the short confirmation over the canvas
 
     // batch: the list on the left, one row per image
     NSView* _rootView;
@@ -1229,21 +1314,27 @@ static const int kRatioCount = 11;
 
     report(_canvas.pointCount == 4, @"four points detected on load");
 
-    // image coordinates -> window coordinates
-    NSSize bsz = _canvas.bounds.size;
-    CGFloat sc = MIN(bsz.width / 2600.0, bsz.height / 2000.0) * 0.94;
-    CGFloat ox = (bsz.width - 2600 * sc) / 2, oy = (bsz.height - 2000 * sc) / 2;
-    void (^clickAt)(CGFloat, CGFloat) = ^(CGFloat ix, CGFloat iy) {
-        NSPoint inView = NSMakePoint(ix * sc + ox, iy * sc + oy);
+    // Image coordinates -> window coordinates. Ask the canvas where the photo is drawn, so
+    // this still holds after the preview panel appears and the photo is re-fitted.
+    void (^clickAtMod)(CGFloat, CGFloat, NSEventModifierFlags) = ^(CGFloat ix, CGFloat iy,
+                                                                 NSEventModifierFlags flags) {
+        const Img* im = [_canvas imagePtr];
+        NSRect ir = [_canvas imageRectInView];
+        if (!im || im->w <= 0 || NSWidth(ir) < 1) return;
+        CGFloat s = NSWidth(ir) / (CGFloat)im->w;
+        NSPoint inView = NSMakePoint(NSMinX(ir) + ix * s, NSMinY(ir) + iy * s);
         NSPoint inWin = [_canvas convertPoint:inView toView:nil];
         NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:inWin
-                                      modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                      modifierFlags:flags timestamp:0 windowNumber:_win.windowNumber
                                             context:nil eventNumber:0 clickCount:1 pressure:1];
         [_canvas mouseDown:down];
         NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:inWin
-                                    modifierFlags:0 timestamp:0 windowNumber:_win.windowNumber
+                                    modifierFlags:flags timestamp:0 windowNumber:_win.windowNumber
                                           context:nil eventNumber:0 clickCount:1 pressure:0];
         [_canvas mouseUp:up];
+    };
+    void (^clickAt)(CGFloat, CGFloat) = ^(CGFloat ix, CGFloat iy) {
+        clickAtMod(ix, iy, 0);
     };
 
     // the first click after activation must not place a point
@@ -1258,6 +1349,7 @@ static const int kRatioCount = 11;
     clickAt(398, 1781);
     report(_canvas.pointCount == 4, @"Four simulated clicks give exactly four points");
     report(!_panel.hidden, @"Preview panel appears once the four points are set");
+
     // The panel takes width away from the canvas, so the photo has to be re-fitted around it
     NSRect ir = [_canvas imageRectInView];
     NSRect cvr = _canvas.bounds;
@@ -1323,8 +1415,39 @@ static const int kRatioCount = 11;
         report(qwLanguage() == was, @"menu puts the language back");
     }
 
+    // The magnet, and the Cmd override, on this front end too. Detection knows where the
+    // page corners are, so click a few pixels off one instead of guessing.
+    {
+        float q[8];
+        [_canvas getQuad:q];
+        const CGFloat cx = q[0], cy = q[1];
+        [_canvas clearPoints];
+        // the result window just closed, which arms the click swallower; we are not testing it
+        _canvas.suppressNextClick = NO;
+        clickAt(cx + 12, cy + 12);        // 12 image px: well inside 14 screen px here
+        report(_canvas.pointCount == 1, @"One click gives one point");
+        float got[8] = {0};
+        [_canvas getQuad:got];
+        report(fabs(got[0] - cx) < 8 && fabs(got[1] - cy) < 8,
+               @"A click near a corner is pulled onto it");
+        report([_canvas snapMark] == 0, @"And that corner is bracketed");
+
+        [_canvas clearPoints];
+        clickAtMod(cx + 12, cy + 12, NSEventModifierFlagCommand);
+        float free[8] = {0};
+        [_canvas getQuad:free];
+        report(fabs(free[0] - (cx + 12)) < 6 && fabs(free[1] - (cy + 12)) < 6,
+               @"Cmd keeps that one point where it was put");
+        report([_canvas snapMark] == -1, @"A point placed by hand gets no brackets");
+    }
+
     // the magnifier is a draggable handle
     [_canvas clearPoints];
+    // The self-test drags the magnifier and saves where it put it; drop that saved spot
+    // first, or a second run starts from a moved handle and "back in the corner" fails.
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDx];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kLoupeDy];
+    [_canvas resetLoupeSpot];
     clickAt(519, 299);              // one point, so the magnifier is on screen
     [self doDetect:nil];
     NSSize cb = _canvas.bounds.size;
@@ -1335,7 +1458,12 @@ static const int kRatioCount = 11;
     // it parks itself in the corner furthest from the point it is enlarging, never on top of it
     clickAt(1300, 1000);
     NSRect box2 = [_canvas loupeBox];
-    NSPoint mid = NSMakePoint(1300 * sc + ox, 1000 * sc + oy);
+    NSRect ir2 = [_canvas imageRectInView];
+    const Img* im2 = [_canvas imagePtr];
+    NSPoint mid = NSMakePoint(NSMinX(ir2), NSMinY(ir2));
+    if (im2 && im2->w > 0 && im2->h > 0)
+        mid = NSMakePoint(NSMinX(ir2) + 1300 * NSWidth(ir2) / im2->w,
+                          NSMinY(ir2) + 1000 * NSHeight(ir2) / im2->h);
     report(!NSPointInRect(mid, box2), @"The magnifier keeps clear of the point being looked at");
     NSPoint from = NSMakePoint(loupeStart.origin.x + 40, loupeStart.origin.y + 40);
     NSPoint to = NSMakePoint(120, 120);
@@ -1673,6 +1801,7 @@ static const int kRatioCount = 11;
     __weak QWController* weakSelf = self;
     _canvas.onPtsChanged = ^{ [weakSelf pointsChanged]; };
     _canvas.onHint = ^(NSString* m) { [weakSelf setStatus:m]; };
+    _canvas.onToast = ^(NSString* m) { [weakSelf showToast:m]; };
     _canvas.sizeProvider = ^{ return [weakSelf outSize]; };
     _canvas.onOpenFiles = ^(NSArray<NSString*>* p) { [weakSelf openInputs:p]; };
     _canvas.onReturn = ^{ [weakSelf doWarp:nil]; };
@@ -1837,8 +1966,8 @@ static BOOL systemPrefersDark(void) {
         for (NSMenuItem* sub in mi.submenu.itemArray)
             if ([sub.title isEqualToString:TL("Magnetic corners")])
                 sub.state = [self snapOn] ? NSControlStateValueOn : NSControlStateValueOff;
-    [self setStatus:[self snapOn] ? TL("Snap on: corners grab the point")
-                                 : TL("Snap off: points follow the pointer")];
+    [self setStatus:[self snapOn] ? TL("Snap on: corners grab the point (hold Cmd/Ctrl to place one freely)")
+                                 : TL("Snap off: points follow the pointer (hold Cmd/Ctrl to snap one)")];
 }
 - (void)menuSnap:(NSMenuItem*)item {
     [self doSnap:item];
@@ -1968,6 +2097,43 @@ static BOOL systemPrefersDark(void) {
 
 // -- status
 - (void)setStatus:(NSString*)msg { if (msg.length) _status.stringValue = msg; }
+
+// A short confirmation over the canvas: rounded, translucent, fades out on its own. The
+// result window draws the same look for "copied"; this is the main window's copy.
+- (void)showToast:(NSString*)msg {
+    if (!msg.length) return;
+    if (_toast) [_toast removeFromSuperview];
+    QWToastView* t = [[QWToastView alloc] initWithText:msg];
+    NSView* host = _canvas ? (NSView*)_canvas : _win.contentView;
+    NSRect b = host.bounds;
+    t.frame = NSMakeRect((b.size.width - t.frame.size.width) / 2,
+                         b.origin.y + b.size.height * 0.52, t.frame.size.width,
+                         t.frame.size.height);
+    t.alphaValue = 0;
+    [host addSubview:t];
+    _toast = t;
+
+    __weak QWToastView* weakToast = t;
+    __weak QWController* weakSelf = self;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+        ctx.duration = 0.14;
+        weakToast.animator.alphaValue = 1;
+    } completionHandler:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            QWToastView* v = weakToast;
+            if (!v) return;
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+                ctx.duration = 0.32;
+                v.animator.alphaValue = 0;
+            } completionHandler:^{
+                [v removeFromSuperview];
+                QWController* c = weakSelf;
+                if (c && c->_toast == v) c->_toast = nil;
+            }];
+        });
+    }];
+}
 
 // -- batch list
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)t {

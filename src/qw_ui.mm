@@ -130,6 +130,13 @@ static NSTextField* mkNumberField(id target) {
 
 // ---------------------------------------------------------------- canvas
 
+// A 1 px rule between toolbar groups. Its own class so the layout code can spot it.
+@interface QWSeparatorView : NSView
+@end
+
+@implementation QWSeparatorView
+@end
+
 @interface QWCanvas : NSView
 @property(nonatomic, copy) void (^onPtsChanged)(void);
 @property(nonatomic, copy) void (^onHint)(NSString*);
@@ -137,10 +144,12 @@ static NSTextField* mkNumberField(id target) {
 @property(nonatomic, copy) NSSize (^sizeProvider)(void);
 @property(nonatomic, copy) void (^onOpenFiles)(NSArray<NSString*>*);
 @property(nonatomic, copy) void (^onReturn)(void);
+@property(nonatomic, copy) void (^onZoom)(void);       // the zoom changed; the status bar shows it
 @property(nonatomic) BOOL suppressNextClick;
 - (void)setImage:(const Img&)img;
 - (void)clearImage;
 - (void)fit;
+- (CGFloat)zoom;             // screen points per image pixel, 1 at 100%
 - (void)autoFitIfNeeded;
 - (NSRect)imageRectInView;   // where the photo is drawn, in view points (self test)
 - (void)setQuad:(const float[8])q;
@@ -266,14 +275,14 @@ static NSTextField* mkNumberField(id target) {
     self.needsDisplay = YES;
 }
 - (void)fit {
-    _autoFit = YES;
-    if (!_cg || self.bounds.size.width < 10) return;
+    _autoFit = YES;    if (!_cg || self.bounds.size.width < 10) return;
     CGFloat aw = self.bounds.size.width, ah = self.bounds.size.height;
     CGFloat iw = CGImageGetWidth(_cg), ih = CGImageGetHeight(_cg);
     if (iw <= 0 || ih <= 0) return;
     _scale = MIN(aw / iw, ah / ih) * 0.94;
     _ox = (aw - iw * _scale) / 2;
     _oy = (ah - ih * _scale) / 2;
+    if (self.onZoom) self.onZoom();
     self.needsDisplay = YES;
 }
 // Called whenever the canvas changes size: the preview panel appearing, the batch list
@@ -288,6 +297,8 @@ static NSTextField* mkNumberField(id target) {
     if (!_cg) return NSZeroRect;
     return NSMakeRect(_ox, _oy, CGImageGetWidth(_cg) * _scale, CGImageGetHeight(_cg) * _scale);
 }
+// Screen points per image pixel: 1 means 1:1, which is what the status bar reports.
+- (CGFloat)zoom { return _scale; }
 - (void)pushUndo {
     [_undo addObject:[_pts copy]];
     if (_undo.count > 64) [_undo removeObjectAtIndex:0];
@@ -507,6 +518,7 @@ static NSTextField* mkNumberField(id target) {
     _ox = pos.x - before.x * _scale;
     _oy = pos.y - before.y * _scale;
     _hover = [self toImage:pos];
+    if (self.onZoom) self.onZoom();
     self.needsDisplay = YES;
 }
 - (void)keyDown:(NSEvent*)e {
@@ -611,32 +623,20 @@ static NSTextField* mkNumberField(id target) {
         }
         CGContextStrokePath(ctx);
         CGContextSetLineDash(ctx, 0, NULL, 0);
-
-        // output size hint
-        if (_pts.count == 4) {
-            NSSize os = self.sizeProvider ? self.sizeProvider() : NSMakeSize(0, 0);
-            NSPoint c = NSMakePoint(0, 0);
-            for (NSValue* v in ordered) {
-                NSPoint s = [self toScreen:v.pointValue];
-                c.x += s.x / 4;
-                c.y += s.y / 4;
-            }
-            NSString* t = [NSString stringWithFormat:@"%d × %d", (int)os.width, (int)os.height];
-            NSDictionary* attrs = @{
-                NSFontAttributeName : [NSFont systemFontOfSize:11],
-                NSForegroundColorAttributeName : COL(qwColors().hintText)
-            };
-            NSSize sz = [t sizeWithAttributes:attrs];
-            [t drawAtPoint:NSMakePoint(c.x - sz.width / 2, c.y - sz.height / 2) withAttributes:attrs];
-        }
     }
 
-    // points
+    // points; the selected one wears an accent halo, which is the only reliable way to tell
+    // which handle a drag or an arrow key is about to move
     for (NSInteger i = 0; i < (NSInteger)_pts.count; i++) {
         NSPoint s = [self toScreen:_pts[i].pointValue];
-        CGFloat r = (i == _sel) ? 7 : 5.5;
-        CGContextSetFillColorWithColor(ctx, (i == _sel ? COL(qwColors().accent)
-                                                       : COL(qwColors().accent)).CGColor);
+        const BOOL sel = (i == _sel);
+        if (sel) {
+            CGContextSetStrokeColorWithColor(ctx, COL(qwColors().accent).CGColor);
+            CGContextSetLineWidth(ctx, 1.4);
+            CGContextStrokeEllipseInRect(ctx, CGRectMake(s.x - 11, s.y - 11, 22, 22));
+        }
+        CGFloat r = sel ? 7 : 5.5;
+        CGContextSetFillColorWithColor(ctx, COL(qwColors().accent).CGColor);
         CGContextFillEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
         CGContextSetStrokeColorWithColor(ctx, COL(qwColors().ring).CGColor);
         CGContextSetLineWidth(ctx, 1.6);
@@ -1215,7 +1215,7 @@ static const CGFloat kLoupeMargin = 14;
     NSTextField* _prevCap;
     NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit, *_btnSnap;
     NSPopUpButton* _popup;
-    NSTextField *_fldW, *_fldH, *_status, *_ratioLabel, *_wLabel, *_hLabel;
+    NSTextField *_fldW, *_fldH, *_status, *_chip, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
     NSButton* _btnTheme;
     NSString* _outBase;
@@ -1229,6 +1229,7 @@ static const CGFloat kLoupeMargin = 14;
     BOOL _updating;
     QWResultSheet* _result;
     NSMutableArray* _toolbarItems;
+    NSMutableArray* _seps;      // the hairline rules between toolbar groups
     NSString* _pendingPath;
     QWToastView* _toast;    // the short confirmation over the canvas
 
@@ -1788,10 +1789,22 @@ static const int kRatioCount = 11;
     _btnTheme = mkButton(TL(qwThemeModeName()), self, @selector(doTheme:));
     _btnTheme.toolTip = TL("Theme: Auto, Light, Dark");
 
-    _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, _ratioLabel,
-                                              _popup, _wLabel, _fldW, _hLabel, _fldH, _btnWarp,
-                                              _btnDetect, _btnSnap, _btnClear, _btnFit,
-                                              _btnTheme, nil];
+    // Hairline rules split the bar into groups -- file, output size, tools, appearance -- so
+    // it reads as four clusters instead of one long ribbon.
+    NSMutableArray* seps = [NSMutableArray array];
+    NSView* (^mkSep)(void) = ^NSView* {
+        NSView* s = [[QWSeparatorView alloc] initWithFrame:NSMakeRect(0, 0, 1, 44)];
+        s.wantsLayer = YES;
+        s.layer.backgroundColor = COL(qwColors().btnBorder).CGColor;
+        [seps addObject:s];
+        return s;
+    };
+    _seps = seps;
+
+    _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, mkSep(),
+                                              _ratioLabel, _popup, _wLabel, _fldW, _hLabel, _fldH,
+                                              mkSep(), _btnWarp, _btnDetect, _btnSnap, _btnClear,
+                                              _btnFit, mkSep(), _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
 
     // canvas
@@ -1805,6 +1818,7 @@ static const int kRatioCount = 11;
     _canvas.sizeProvider = ^{ return [weakSelf outSize]; };
     _canvas.onOpenFiles = ^(NSArray<NSString*>* p) { [weakSelf openInputs:p]; };
     _canvas.onReturn = ^{ [weakSelf doWarp:nil]; };
+    _canvas.onZoom = ^{ [weakSelf refreshChip]; };
 
     // batch list on the left (hidden while there is only one image)
     _files = [NSMutableArray array];
@@ -1870,6 +1884,12 @@ static const int kRatioCount = 11;
                       COL(qwColors().muted));
     _status.frame = NSMakeRect(12, 6, 1200, 16);
     [root addSubview:_status];
+    // the right end is a standing readout: output size and zoom, so neither depends on a
+    // message that has already been replaced
+    _chip = mkLabel(@"", 11, COL(qwColors().muted));
+    _chip.alignment = NSTextAlignmentRight;
+    _chip.frame = NSMakeRect(940, 6, 300, 16);
+    [root addSubview:_chip];
 
     [self followSystemTheme];
     [self applySnap];              // restore the magnet before the first click
@@ -1908,6 +1928,8 @@ static BOOL systemPrefersDark(void) {
     [self reloadList];     // row colours come from the palette
     _panel.layer.backgroundColor = COL(qwColors().panelBg).CGColor;
     _status.textColor = COL(qwColors().muted);
+    _chip.textColor = COL(qwColors().muted);
+    for (NSView* s in _seps) s.layer.backgroundColor = COL(qwColors().btnBorder).CGColor;
     _prevCap.textColor = COL(qwColors().panelText);
     _prevInfo.textColor = COL(qwColors().panelSub);
     _btnTheme.title = TL(qwThemeModeName());
@@ -2042,6 +2064,7 @@ static BOOL systemPrefersDark(void) {
     }
     _preview.hidden = _prevInfo.hidden = _prevCap.hidden = squeeze;
     _status.frame = NSMakeRect(12, 6, sz.width - 400, 16);
+    _chip.frame = NSMakeRect(sz.width - 312, 6, 300, 16);
 
     if (oldCanvas.width != _canvas.frame.size.width || oldCanvas.height != _canvas.frame.size.height)
         [_canvas autoFitIfNeeded];
@@ -2058,7 +2081,7 @@ static BOOL systemPrefersDark(void) {
         CGFloat w = v.fittingSize.width;
         if ([v isKindOfClass:[NSPopUpButton class]]) w = 168;
         if (v == _fldW || v == _fldH) w = 72;
-        if ([v isKindOfClass:[NSButton class]]) w = MAX(54, w + 10);
+        if ([v isKindOfClass:[QWSeparatorView class]]) w = 1;   // a rule, not a control        if ([v isKindOfClass:[NSButton class]]) w = MAX(54, w + 10);
         widths[i] = w;
         need += w + spacing;
     }
@@ -2085,6 +2108,20 @@ static BOOL systemPrefersDark(void) {
         v.frame = f;
         x += f.size.width + spacing;
     }
+    // The theme button belongs at the far right, away from the working tools; its rule goes
+    // with it. On a narrow window there is no room, and then it simply stays in the flow.
+    if (n >= 2 && x - spacing < sz.width - 40) {
+        const CGFloat tw = widths[n - 1];
+        const CGFloat tx = sz.width - 10 - tw;
+        NSRect tf = _btnTheme.frame;
+        tf.origin.x = tx;
+        _btnTheme.frame = tf;
+        NSView* themeSep = _toolbarItems[n - 2];
+        NSRect sf = themeSep.frame;
+        sf.origin.x = tx - 8;
+        themeSep.frame = sf;
+    }
+    [self refreshChip];
 }
 
 // -- no point on the activating click
@@ -2097,6 +2134,25 @@ static BOOL systemPrefersDark(void) {
 
 // -- status
 - (void)setStatus:(NSString*)msg { if (msg.length) _status.stringValue = msg; }
+
+// Standing readout at the right end of the status bar: the output size once there are four
+// corners, and the zoom always (100% = one image pixel per screen point).
+- (void)refreshChip {
+    if (!_chip) return;
+    if (![_canvas hasImage]) {          // nothing loaded: no numbers worth reporting
+        _chip.stringValue = @"";
+        return;
+    }
+    NSString* zoom = [NSString stringWithFormat:TL("Zoom %.0f%%"), (double)[_canvas zoom] * 100.0];
+    if (_canvas.pointCount == 4) {
+        NSSize os = [self outSize];
+        _chip.stringValue = [NSString stringWithFormat:@"%@  ·  %@",
+                             [NSString stringWithFormat:TL("Output %d × %d"),
+                              (int)os.width, (int)os.height], zoom];
+    } else {
+        _chip.stringValue = zoom;
+    }
+}
 
 // A short confirmation over the canvas: rounded, translucent, fades out on its own. The
 // result window draws the same look for "copied"; this is the main window's copy.
@@ -2624,7 +2680,7 @@ static BOOL systemPrefersDark(void) {
     if (cg) [_preview takeImage:cg];
     _panel.hidden = NO;
     [self layoutAll];
-    _prevInfo.stringValue = [NSString stringWithFormat:@"%d × %d", (int)os.width, (int)os.height];
+    _prevInfo.stringValue = @"";   // the size lives in the status bar now, once is enough
 }
 
 // -- smart detect

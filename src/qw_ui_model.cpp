@@ -103,7 +103,13 @@ void QwUi::layout() {
         float bw = std::max(46.f, textW(b.label, 12) + 26.f);
         *b.r = {x, y, bw, hgt};
         x += bw + 8;
+        // one rule between the file buttons and the tools, so the bar reads in groups
+        if (b.r == &_rNew) { _sepX[0] = x + 2; x += 13; }
     }
+    // The rules run the full height of the bar: at button height and button-border grey they
+    // just read as extra button edges, which is worse than no rule at all.
+    _sepY = 0;
+    _sepH = kToolbarH;
     char ratioLabel[64];
     snprintf(ratioLabel, sizeof ratioLabel, T("Ratio: %s"), T(kRatioNames[_ratioIdx]));
     float rw = textW(ratioLabel, 12) + 26.f;
@@ -118,6 +124,7 @@ void QwUi::layout() {
     const char* themeLabel = T(qwThemeModeName());
     float tw = std::max(46.f, textW(themeLabel, 12) + 22.f);
     _rTheme = {_rLang.x - 8 - tw, y, tw, hgt};
+    _sepX[1] = _rTheme.x - 9;      // separates the look-and-feel controls from the tools
 }
 
 void QwUi::fitParams(float& scale, float& ox, float& oy) const {
@@ -1183,7 +1190,7 @@ void QwUi::wheel(float dy, float x, float y) {
     _panX += (x - ix * s1) - ox1;
     _panY += (y - iy * s1) - oy1;
     char msg[64];
-    snprintf(msg, sizeof msg, T("Zoom %.0f%%"), _zoom * 100);
+    snprintf(msg, sizeof msg, T("Zoom %.0f%%"), s1 * 100.f);
     setStatus(msg);
     _dirty = true;
 }
@@ -1295,11 +1302,16 @@ void QwUi::build(std::vector<QwCmd>& out) {
             ln.color = C().accent; ln.r = 1.6f; out.push_back(ln);
         }
 
-        // handles
+        // handles; the selected one wears an accent halo so a drag has an obvious target
         for (size_t i = 0; i < _pts.size(); ++i) {
             float sx, sy;
             imgToScreen(_pts[i].x, _pts[i].y, sx, sy);
             bool sel = ((int)i == _sel);
+            if (sel) {
+                QwCmd halo; halo.kind = QW_RING; halo.x = sx; halo.y = sy;
+                halo.r = 11.f; halo.x2 = 1.4f; halo.color = C().accent;
+                out.push_back(halo);
+            }
             QwCmd ring; ring.kind = QW_RING; ring.x = sx; ring.y = sy;
             ring.r = sel ? 10.f : 9.f; ring.x2 = 2.5f; ring.color = C().ring;
             out.push_back(ring);
@@ -1355,13 +1367,6 @@ void QwUi::build(std::vector<QwCmd>& out) {
         float cx = px + _rPanel.w * 0.5f, cy = py + _rPanel.h * 0.5f;
         text(cx, cy - 8, _src.ok() ? T("Preview appears once four corners are set") : T("No image yet"), 12, C().panelSub, 1);
     }
-    if (_pts.size() == 4) {
-        int ow, oh;
-        outSize(ow, oh);
-        char info[128];
-        snprintf(info, sizeof info, T("Output %d × %d"), ow, oh);
-        text(px + _rPanel.w * 0.5f, _rPanel.y + _rPanel.h - 26, info, 11, C().panelSub, 1);
-    }
 
     // toolbar buttons
     struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
@@ -1400,10 +1405,58 @@ void QwUi::build(std::vector<QwCmd>& out) {
     text(_rTheme.x + _rTheme.w * 0.5f, _rTheme.y + (_rTheme.h - 12) * 0.5f,
          T(qwThemeModeName()), 12, C().btnText, 1);
 
+    // Hairline rules: the toolbar reads in groups instead of one long ribbon of buttons.
+    for (int i = 0; i < 2; i++)
+        if (_sepX[i] > 0) rect(_sepX[i], _sepY, 1, _sepH, C().btnBorder);
+
     // status bar
     rect(0, (float)_h - kStatusH, (float)_w, kStatusH, C().appBg);
     rect(0, (float)_h - kStatusH, (float)_w, 1, C().hair);
-    text(12, (float)_h - kStatusH + 6, _status.c_str(), 11.5f, C().muted, 0);
+
+    // The right end of the status bar is a standing readout -- the output size and the zoom
+    // -- so those two never depend on remembering a message that has already scrolled away.
+    // The left end stays the transient message, and is clipped so it cannot run underneath.
+    char chip[96] = {0};
+    if (_src.ok()) {
+        char zoom[32];
+        // Report the real zoom -- one image pixel per screen pixel is 100% -- so this number
+        // means the same thing on every front end.
+        float zs = 1.f, zx, zy;
+        fitParams(zs, zx, zy);
+        snprintf(zoom, sizeof zoom, T("Zoom %.0f%%"), zs * 100.f);
+        if (_pts.size() == 4) {
+            int ow, oh;
+            outSize(ow, oh);
+            snprintf(chip, sizeof chip, T("Output %d × %d"), ow, oh);
+            strncat(chip, "  ·  ", sizeof chip - strlen(chip) - 1);
+        }
+        strncat(chip, zoom, sizeof chip - strlen(chip) - 1);
+    }
+    const float chipW = textW(chip, 11.5f);
+    text((float)_w - 12, (float)_h - kStatusH + 6, chip, 11.5f, C().muted, 2);
+
+    const float room = (float)_w - 24 - chipW - 16;
+    std::string left = _status;
+    if (textW(left.c_str(), 11.5f) > room) {
+        // Trim to the longest prefix that still fits, on a UTF-8 boundary. Binary search
+        // because every measurement can be a device round trip on Windows.
+        std::vector<size_t> bounds{0};
+        for (size_t i = 0; i < left.size();) {
+            const unsigned char b = (unsigned char)left[i];
+            i += (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3
+               : (b & 0xF8) == 0xF0 ? 4 : 1;
+            bounds.push_back(std::min(i, left.size()));
+        }
+        size_t lo = 0, hi = bounds.size() - 1;
+        while (lo < hi) {
+            const size_t mid = (lo + hi + 1) / 2;
+            const std::string probe = left.substr(0, bounds[mid]) + "…";
+            if (textW(probe.c_str(), 11.5f) <= room) lo = mid;
+            else hi = mid - 1;
+        }
+        left = left.substr(0, bounds[lo]) + "…";
+    }
+    text(12, (float)_h - kStatusH + 6, left.c_str(), 11.5f, C().muted, 0);
 
     drawLoupe(out);
     drawSidebar(out);

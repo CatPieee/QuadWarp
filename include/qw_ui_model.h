@@ -127,6 +127,11 @@ public:
     // One corner, in image pixels. Empty (0,0) when the index is out of range.
     QwPt pointAt(int i) const;
 
+    // Image pixels to view pixels and back, through the current fit and zoom. Front ends
+    // and tests both need this, and neither should have to re-derive the fit by hand.
+    void imgToScreen(float ix, float iy, float& sx, float& sy) const;
+    void screenToImg(float sx, float sy, float& ix, float& iy) const;
+
     void note(const std::string& s) { setStatus(s); }
     // A short confirmation over the canvas: rounded, translucent, fades out on its own.
     void toast(const std::string& msg, bool ok = false);
@@ -163,8 +168,6 @@ public:
 
 private:
     void fitParams(float& scale, float& ox, float& oy) const;
-    void imgToScreen(float ix, float iy, float& sx, float& sy) const;
-    void screenToImg(float sx, float sy, float& ix, float& iy) const;
     int hitPoint(float sx, float sy) const;
     void addPoint(float sx, float sy, bool cmd);
     void clampPoint(QwPt& p) const;
@@ -234,6 +237,8 @@ private:
     std::vector<std::vector<QwPt>> _undo;
 
     QwRect _rOpen, _rPaste, _rNew, _rDetect, _rSnap, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
+    float _sepX[2] = {0.f, 0.f};   // the two vertical rules that group the toolbar
+    float _sepY = 0.f, _sepH = 0.f;
     QwRect _rCanvas, _rPanel;
     int _hoverBtn = -1, _pressBtn = -1;
 

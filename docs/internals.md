@@ -120,6 +120,23 @@ accent arms around it (`snapMark`, `kSnapMarkSeconds`), drawn in `QwUi::build` a
 canvas' `drawRect:`. It is a visual echo rather than another toast, because it fires on every
 click and every drag; placing a point with Cmd/Ctrl or after the magnet gave up clears it.
 
+## The chrome
+
+`QwUi::layout` parks the toolbar's control rectangles and also records two x positions
+(`_sepX`), which `build` draws as full-height rules: a rule at button height in button-border
+grey reads as an extra button edge rather than a divider, so it spans the whole bar. The
+theme button is pinned to the right edge; its rule moves with it. `qw_ui.mm` builds the same
+three groups out of `QWSeparatorView` instances mixed into `_toolbarItems`, and `layoutAll` slides the
+theme button to the right edge once the flow leaves room for it.
+
+The end of the status bar is a standing readout — zoom always, output size once there are
+four corners — drawn right-aligned, with the transient message clipped on a UTF-8 boundary to
+stop short of it. The zoom is reported as real scale (one image pixel per screen pixel is
+100%), on both the shared model and the Cocoa canvas, so the number means the same thing
+everywhere. The selected handle gets an extra accent `QW_RING` (a halo) because the fill
+colour is the same for every handle; that is the only thing that says which point a drag is
+about to move.
+
 ## Tests
 
 Algorithm regression test (ordering, warp colours, corner-order independence, antialiasing

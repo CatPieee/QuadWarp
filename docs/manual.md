@@ -51,6 +51,18 @@ Three ways out of a corner you do not want:
 On macOS the two on/off options (**Auto-detect on load**, **Live preview**) sit in the
 View menu; the toolbar keeps the buttons only.
 
+## What the window tells you
+
+The toolbar reads in four groups, split by thin rules: the file buttons, the output size,
+the corner tools, and the theme switch pinned to the right end.
+
+The right end of the status bar is a standing readout — `Output 1787 × 1487 · 38%` once
+four corners are set — so the size you will get and how far you are zoomed in are always
+on screen. The left end carries the passing message ("4/4 corners set…", "Magnet let go…")
+and gets clipped rather than run underneath when it is long. Scroll to zoom; the number
+follows. The handle you last touched wears a second ring, so it is clear which point a
+drag or an arrow key will move.
+
 ## Formats and channels
 
 The file you open decides both the output format and the number of channels: open a TIFF,

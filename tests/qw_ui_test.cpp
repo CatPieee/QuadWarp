@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -350,6 +351,64 @@ static void magnetPass() {
     ui.setSnapFightDelay(0.45);
 }
 
+// The chrome around the canvas: a toolbar that reads in groups, one standing readout at the
+// end of the status bar, and a selected handle you can actually see.
+static void chromePass(const char* sample) {
+    printf("\n-- the chrome --\n");
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(sample, err), "sample loads");
+
+    std::vector<QwCmd> cmds;
+    ui.build(cmds);
+
+    // exactly one right-aligned readout, and it reports the zoom
+    // "Zoom" on its own is not a key in the string table; the format string is
+    std::string zoomKey = T("Zoom %.0f%%");
+    zoomKey = zoomKey.substr(0, zoomKey.find(' '));
+    std::string chip;
+    int chips = 0;
+    for (auto& c : cmds)
+        if (c.kind == QW_TEXT && c.align == 2 &&
+            c.text.find(zoomKey) != std::string::npos) {
+            chip = c.text;
+            ++chips;
+        }
+    check(chips == 1, "the status bar carries a standing zoom readout");
+    check(chip.find("×") != std::string::npos,
+          "and it states the output size once the four corners are set");
+
+    // ... and nowhere else: the preview panel used to say it a second time
+    int dupes = 0;
+    for (auto& c : cmds)
+        if (c.kind == QW_TEXT && c.align != 2 && c.text.rfind(T("Output"), 0) == 0) ++dupes;
+    check(dupes == 0, "the output size is stated in one place only");
+
+    // full-height rules split the bar into groups instead of one undivided ribbon
+    int rules = 0;
+    for (auto& c : cmds)
+        if (c.kind == QW_RECT && c.w <= 1.5f && c.h > 30.f && c.y < 0.5f) ++rules;
+    check(rules >= 2, "the toolbar is grouped by full-height rules");
+
+    // the selected handle wears an extra halo ring, so a drag has one obvious target
+    auto ringCount = [&](void) {
+        std::vector<QwCmd> v;
+        ui.build(v);
+        int n = 0;
+        for (auto& c : v)
+            if (c.kind == QW_RING) ++n;
+        return n;
+    };
+    const int plain = ringCount();
+    QwPt p0 = ui.pointAt(0);
+    float sx = 0, sy = 0;
+    ui.imgToScreen(p0.x, p0.y, sx, sy);
+    ui.mouseDown(sx, sy, false, false);
+    ui.mouseUp(sx, sy);
+    check(ringCount() == plain + 1, "the selected handle gets its own halo");
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -386,6 +445,7 @@ int main(int argc, char** argv) {
     snapPass();
     fightPass();
     magnetPass();
+    chromePass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

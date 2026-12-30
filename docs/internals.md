@@ -37,6 +37,8 @@ bash scripts/build.sh
 | `src/qw_io_portable.cpp` | Image I/O on Windows/Linux: bundled stb headers, EXIF orientation parsed and applied by hand |
 | `include/qw_ui_model.h`, `src/qw_ui_model.cpp` | Platform-independent UI logic: layout, hit-testing, adding/dragging/removing points, zoom and pan, debounced preview, output size and ratio, default export naming, built-in file browser. Front ends only execute draw commands and forward events |
 | `include/qw_snap.h` | `QwSnapFight`: the "the pointer is fighting the magnet, let go" timer. Header-only and platform-free so the three front ends and the tests share one definition |
+| `include/qw_enhance.h`, `src/qw_enhance.cpp` | Document cleanup: grayscale + unsharp mask, Sauvola black & white with a paper-level floor, shadow removal by dividing by a blurred copy |
+| `include/qw_pdf.h`, `src/qw_pdf.cpp` | Multi-page PDF writer: one JPEG per page as `DCTDecode`, page size from pixels ÷ dpi |
 | `include/qw_i18n.h`, `src/qw_i18n.cpp` | English/Chinese string table and language detection |
 | `src/qw_ui.mm` | macOS front end: AppKit. Canvas (zoom/pan/drag/loupe/drop), toolbar, live preview panel, result window, menus and shortcuts |
 | `src/ui_win32.cpp` | Windows front end: Win32 + GDI. Double buffering, system open dialog, `Ctrl+V` from CF_DIB, dropped files, DPI left to the system |

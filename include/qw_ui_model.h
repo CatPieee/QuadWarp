@@ -112,6 +112,20 @@ public:
     // Magnetic corners: while a point is dragged it jumps to the nearest strong corner.
     void setSnap(bool on);
     bool snapOn() const { return _snapOn; }
+
+    // Document cleanup, applied to the warped result: Original, Grayscale, Black & white,
+    // Shadow off. Both the preview and the file that gets written go through it, so what
+    // you see in the panel is what lands on disk.
+    void setEnhance(int mode);
+    int enhance() const { return _enh; }
+    void cycleEnhance();
+    const char* enhanceLabel() const;   // "Enhance: Original" ... on the toolbar button
+    // Resolution written into files and used for PDF page size: 150 / 200 / 300 / 400 / 600.
+    void setDpi(int dpi);
+    int dpi() const { return _dpi; }
+    // One PDF of everything this run produced, in list order: the finished pages of the
+    // batch followed (or replaced) by the result of the current image.
+    bool savePdf(std::string& savedPath, std::string& err);
     // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it
     // moved. `invert` flips the toggle for this one call (the Cmd/Ctrl override).
     bool snapPointToCorner(float& ix, float& iy, bool invert = false) const;
@@ -214,6 +228,7 @@ private:
 
     std::vector<std::string> _list;   // batch: files to work through, in list order
     std::vector<char> _listDone;
+    std::vector<std::string> _results;   // files this session wrote, in the order it wrote them
     struct Thumb { Img img; int state = 0; };   // 0 not tried, 1 ready, 2 unreadable
     std::vector<Thumb> _thumbs;
     int _hoverRow = -1;
@@ -223,6 +238,8 @@ private:
 
     QwCorners _corners;      // magnetic snap target map, rebuilt per image
     bool _snapOn = true;
+    int _enh = 0;             // QwEnhance mode for the output
+    int _dpi = 300;           // scan resolution written into files and used for PDF pages
     QwSnapFight _snapFight;  // gives up on the magnet when the pointer keeps fighting it
     int _snapMark = -1;      // the corner the magnet just landed on, for the brackets
     double _snapMarkAt = 0;  // when that happened; the brackets fade out on their own
@@ -237,6 +254,7 @@ private:
     std::vector<std::vector<QwPt>> _undo;
 
     QwRect _rOpen, _rPaste, _rNew, _rDetect, _rSnap, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
+    QwRect _rEnh, _rPdf;      // enhance cycle, and PDF export
     float _sepX[2] = {0.f, 0.f};   // the two vertical rules that group the toolbar
     float _sepY = 0.f, _sepH = 0.f;
     QwRect _rCanvas, _rPanel;

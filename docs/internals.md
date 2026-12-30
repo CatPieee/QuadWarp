@@ -137,6 +137,41 @@ everywhere. The selected handle gets an extra accent `QW_RING` (a halo) because 
 colour is the same for every handle; that is the only thing that says which point a drag is
 about to move.
 
+## Cleanup
+
+`include/qw_enhance.h`, `src/qw_enhance.cpp`. Four modes, no dependencies:
+
+- `QW_ENH_GRAY` — `grayOf()` then `qwSharpen(0.5)`. Result is 1-channel, which the save path and
+  the three front ends all already understand.
+- `QW_ENH_BW` — Sauvola over summed-area tables (`t = m(1 + k(sd/R - 1))`, `k = 0.34`,
+  `R = 128`), window radius `min(w,h)/25`. Sauvola alone fails on a large solid black area:
+  inside it the deviation is zero, the threshold collapses to `0.66·m`, and the area classifies
+  as paper. So there is a floor: anything below `0.42 ×` the paper level (the 75th percentile of
+  the histogram) is ink regardless. That is what keeps a stamp, a signature block or a photo in
+  the corner of the page from turning white.
+- `QW_ENH_SHADOW` — box blur with radius `max(w,h)/16`, then `p × 235 / bg` per channel, then a
+  light sharpen. 235 rather than 255 keeps the highlights off the clip.
+- `qwSharpen()` is an unsharp mask against a 3×3 box blur: `p + a(p − blur)`.
+
+Both call sites matter and must stay in step: `QwUi::refreshPreview()` (the panel) and
+`QwUi::applyWarp()` (the file). macOS has its own pair in `qw_ui.mm` — `-refreshPreview` and
+`-doWarp:` — because it does not use the shared model.
+
+## PDF
+
+`include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no
+re-encoding second generation inside the writer, no library. Object numbering is fixed: 1
+catalog, 2 page tree, then `page, image, content` triples. The xref table is written by hand from
+the byte offsets collected while the body is built.
+
+Page size in points is `pixels ÷ dpi × 72`, so the PDF answers "how big is this on paper" the
+same way the file's own metadata does.
+
+`encodeImageToMemory(img, "jpg", quality, out)` is what feeds it: ImageIO into a
+`CFMutableData` on macOS, `stbi_write_jpg_to_func` elsewhere. Both back ends of `saveImageFile`
+also take a `dpi` argument now — ImageIO writes it as a property, the portable PNG path builds
+the bytes and splices a `pHYs` chunk after IHDR (with its own CRC32, since stb writes none).
+
 ## Tests
 
 Algorithm regression test (ordering, warp colours, corner-order independence, antialiasing

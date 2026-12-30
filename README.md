@@ -52,6 +52,9 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - Magnetic corners: drag or click a point and it jumps onto the nearest strong corner, so the handle lands exactly on the paper edge — toggle it in the toolbar, or with `Shift+Cmd+S` on macOS
 - Never fight the magnet: hold `Cmd` (`Ctrl`) to skip it for one point, and if a dragged point keeps being pulled back the magnet gives up on its own instead of forcing you into the toolbar
 - Fine tuning that actually lands on the line: draggable magnifier, arrow keys nudge a corner one pixel at a time, `Cmd/Ctrl+Z` undoes
+- **Cleanup for the finished scan**: one button cycles Original → Grayscale → Black & white → Shadow off; the panel shows the cleaned page, and the file that gets written is the same page
+- **One PDF, many pages**: everything a session produced, in list order, as one file with real page geometry (300 dpi A4 comes out 595 × 842 pt)
+- Files carry their resolution (300 dpi), so a print comes out the size of the paper you scanned
 - Copy the result straight to the clipboard, or let it save next to the source
 - Remembers theme, language, output ratio, last folder and the magnifier spot between launches
 

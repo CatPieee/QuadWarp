@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(QuadWarp VERSION 1.5.1 LANGUAGES CXX)
+project(QuadWarp VERSION 1.6.0 LANGUAGES CXX)
 
 # Each platform uses the APIs its OS already ships; no third-party runtime anywhere:
 #   macOS   AppKit + ImageIO
@@ -69,6 +69,8 @@ endif()
 if(APPLE AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp MACOSX_BUNDLE
         src/qw_core.cpp
+        src/qw_enhance.cpp
+        src/qw_pdf.cpp
         src/qw_io.mm
         src/qw_i18n.cpp
         src/qw_theme.cpp
@@ -124,6 +126,8 @@ endif()
 if(WIN32 AND QUADWARP_BUILD_GUI)
     add_executable(QuadWarp WIN32
         src/qw_core.cpp
+        src/qw_enhance.cpp
+        src/qw_pdf.cpp
         src/qw_io_portable.cpp
         src/qw_i18n.cpp
         src/qw_theme.cpp
@@ -154,6 +158,8 @@ if(UNIX AND NOT APPLE AND QUADWARP_BUILD_GUI)
     if(PkgConfig_FOUND AND QW_X11_FOUND AND QW_FT_FOUND AND QW_FC_FOUND)
         add_executable(QuadWarp
             src/qw_core.cpp
+            src/qw_enhance.cpp
+            src/qw_pdf.cpp
             src/qw_io_portable.cpp
             src/qw_i18n.cpp
             src/qw_theme.cpp
@@ -186,12 +192,13 @@ endforeach()
 
 # ---- regression tests ----
 if(QUADWARP_BUILD_TESTS)
-    add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
+    add_executable(qw_test tests/qw_test.cpp src/qw_core.cpp src/qw_formats.cpp
+                 src/qw_enhance.cpp src/qw_pdf.cpp ${QW_IO_SRC})
     # UI model test: no window, just the click four corners -> warp -> save chain
     add_executable(qw_ui_test tests/qw_ui_test.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC}
                  src/qw_i18n.cpp src/qw_theme.cpp
                  src/qw_prefs.cpp src/qw_progress.cpp src/qw_cli.cpp src/qw_formats.cpp
-                 src/qw_ui_model.cpp)
+                 src/qw_ui_model.cpp src/qw_enhance.cpp src/qw_pdf.cpp)
     target_include_directories(qw_ui_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(qw_ui_test PRIVATE ${QW_MSVC_FLAGS})
     target_compile_definitions(qw_ui_test PRIVATE QW_VERSION="${PROJECT_VERSION}")

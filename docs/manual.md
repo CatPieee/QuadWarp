@@ -63,6 +63,31 @@ and gets clipped rather than run underneath when it is long. Scroll to zoom; the
 follows. The handle you last touched wears a second ring, so it is clear which point a
 drag or an arrow key will move.
 
+## Cleanup and the PDF
+
+A photo of a page is not a scan yet. The **Cleanup** button cycles four states and applies the
+one you pick to the warped page — the preview and the file you save both go through it, so the
+panel never lies about what you are about to get:
+
+- **Original** — untouched, the warp's own output.
+- **Grayscale** — luminance only plus a mild unsharp mask. One channel, so the file is smaller too.
+- **Black & white** — Sauvola local threshold: paper turns white, type turns black, and a lamp
+  falling across the page does not turn half of it into ink. Anything clearly darker than the
+  page's own paper level stays ink, so a solid black stamp does not vanish.
+- **Shadow off** — divides the image by a heavily blurred copy of itself. The lamp gradient and
+  the vignetting flatten out, the type survives, colour is kept.
+
+The choice is remembered between launches. There is no "apply" step: change it and the preview
+follows.
+
+**PDF** writes one file with every page this session finished, in list order, next to the source
+(`<name>_scanned.pdf` / `<name>_扫描件.pdf`). Page geometry comes from the pixel size and the scan
+resolution, so a 300 dpi A4 page lands at 595 × 842 pt rather than "some size the viewer guesses".
+If nothing has been saved yet, the PDF is just the current warp.
+
+Files carry their resolution: 300 dpi by default, written into PNG (`pHYs`) and JPEG (JFIF
+density) alike, which is what makes "print at actual size" behave.
+
 ## Formats and channels
 
 The file you open decides both the output format and the number of channels: open a TIFF,

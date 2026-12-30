@@ -1,6 +1,8 @@
 // Algorithm regression test, command-line only (not part of the app).
 #include "qw_core.h"
 #include "qw_io.h"
+#include "qw_enhance.h"
+#include "qw_pdf.h"
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -271,6 +273,105 @@ int main(int argc, char** argv) {
         const float bx = fx, by = fy;
         snapToCorner(cm, fx, fy, 14.f, fx, fy);
         check(fx == bx && fy == by, "flat paper does not move the point");
+    }
+
+    // Document cleanup: the three modes have to be visible in the pixels, not just run.
+    {
+        // A grey page with a black bar and a lamp gradient across it.
+        Img shot(240, 180, 1);
+        for (int y = 0; y < shot.h; y++)
+            for (int x = 0; x < shot.w; x++) {
+                const double lamp = 1.0 - 0.35 * (double)x / shot.w;   // light falls off to the right
+                const bool ink = y > 70 && y < 90;
+                shot.at(x, y)[0] = (unsigned char)((ink ? 40 : 200) * lamp);
+            }
+
+        Img col = Img(shot.w, shot.h, 3);
+        for (int y = 0; y < shot.h; y++)
+            for (int x = 0; x < shot.w; x++)
+                for (int k = 0; k < 3; k++) col.at(x, y)[k] = shot.at(x, y)[0];
+
+        Img gray = col;
+        qwEnhance(gray, QW_ENH_GRAY);
+        check(gray.c == 1, "grayscale drops to one channel");
+        check(gray.w == col.w && gray.h == col.h, "grayscale keeps the size");
+
+        Img bw = col;
+        qwEnhance(bw, QW_ENH_BW);
+        bool binary = true;
+        for (size_t i = 0; i < bw.px.size(); i++)
+            if (bw.px[i] != 0 && bw.px[i] != 255) binary = false;
+        check(bw.c == 1 && binary, "black & white is exactly two values");
+        // The bar is ink everywhere: the shadow must not have swallowed it on either side.
+        check(bw.at(20, 80)[0] == 0 && bw.at(220, 80)[0] == 0, "the shadow does not erase ink on either edge");
+        check(bw.at(20, 20)[0] == 255 && bw.at(220, 20)[0] == 255, "paper stays white on both edges");
+
+        Img flat = col;
+        qwEnhance(flat, QW_ENH_SHADOW);
+        check(flat.c == 3, "shadow off keeps colour");
+        // Left/right paper should end up much closer in brightness than they started.
+        const int before = std::abs((int)col.at(20, 20)[0] - (int)col.at(220, 20)[0]);
+        const int after = std::abs((int)flat.at(20, 20)[0] - (int)flat.at(220, 20)[0]);
+        check(before > 50 && after < 25, "shadow off flattens the lamp gradient");
+
+        Img untouched = col;
+        qwEnhance(untouched, QW_ENH_OFF);
+        check(untouched.px == col.px, "Original leaves the pixels alone");
+    }
+
+    // PDF: two pages, right geometry, and a file a viewer will accept (header, xref, EOF).
+    {
+        Img a(400, 200, 3);
+        for (size_t i = 0; i < a.px.size(); i += 3) { a.px[i] = 200; a.px[i + 1] = 60; a.px[i + 2] = 60; }
+        Img b(200, 400, 3);
+        for (size_t i = 0; i < b.px.size(); i += 3) { b.px[i] = 60; b.px[i + 1] = 200; b.px[i + 2] = 60; }
+
+        std::vector<QwPdfPage> pages;
+        for (Img* im : {&a, &b}) {
+            QwPdfPage p;
+            p.w = im->w;
+            p.h = im->h;
+            p.c = im->c;
+            p.dpi = 200;
+            const bool enc = encodeImageToMemory(*im, "jpg", 92, p.jpeg);
+            check(enc && !p.jpeg.empty(), "a page encodes to JPEG in memory");
+            pages.push_back(std::move(p));
+        }
+
+        std::string err;
+        std::vector<QwPdfPage> none;
+        check(!qwWritePdf("/tmp/qw_no_pages.pdf", none, err), "an empty PDF is refused");
+
+        const bool wrote = qwWritePdf("/tmp/qw_two_pages.pdf", pages, err);
+        check(wrote, "two pages are written");
+        FILE* f = fopen("/tmp/qw_two_pages.pdf", "rb");
+        std::string all;
+        if (f) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
+            fclose(f);
+        }
+        check(all.rfind("%PDF-1.4", 0) == 0, "PDF starts with a version header");
+        check(all.find("/Count 2") != std::string::npos, "PDF says it has two pages");
+        check(all.find("%%EOF") != std::string::npos, "PDF ends with the EOF marker");
+        check(all.find("startxref") != std::string::npos, "PDF carries an xref offset");
+        // 400 x 200 at 200 dpi is 144 x 72 pt.
+        check(all.find("/MediaBox [0 0 144.00 72.00]") != std::string::npos,
+              "page size follows the resolution");
+        check(all.find("/Filter /DCTDecode") != std::string::npos, "pages are embedded as JPEG, not re-encoded twice");
+    }
+
+    // A PNG saved with a resolution carries it in a pHYs chunk (portable and macOS alike).
+    {
+        Img p(64, 64, 3);
+        for (size_t i = 0; i < p.px.size(); ++i) p.px[i] = (unsigned char)(i % 255);
+        const bool wrote = saveImageFile(p, "/tmp/qw_dpi.png", 95, 300);
+        check(wrote, "PNG with a resolution is written");
+        if (wrote) {
+            Img back = loadImageFile("/tmp/qw_dpi.png");
+            check(back.ok() && back.w == 64, "a PNG with pHYs still opens");
+        }
     }
 
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);

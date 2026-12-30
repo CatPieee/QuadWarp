@@ -5,6 +5,8 @@
 #include "qw_progress.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
+#include "qw_enhance.h"
+#include "qw_pdf.h"
 
 #include <algorithm>
 #include <chrono>
@@ -48,6 +50,9 @@ const int kRatioCount = 7;
 QwUi::QwUi() {
     _ratioIdx = std::min(std::max(qwPrefGetInt("ratio", 0), 0), kRatioCount - 1);
     _snapOn = qwPrefGetInt("snap", 1) != 0;   // the magnet is on until it gets in the way
+    _enh = std::min(std::max(qwPrefGetInt("enh", 0), 0), QW_ENH_COUNT - 1);
+    const int dpi = qwPrefGetInt("dpi", 300);
+    _dpi = (dpi == 150 || dpi == 200 || dpi == 300 || dpi == 400 || dpi == 600) ? dpi : 300;
 }
 
 // ---------------------------------------------------------------- basics
@@ -96,7 +101,8 @@ void QwUi::layout() {
 
     struct { QwRect* r; const char* label; } btns[] = {
         {&_rOpen, T("Open")}, {&_rPaste, T("Paste")}, {&_rNew, T("New")}, {&_rDetect, T("Detect")},
-        {&_rSnap, snapLabel()}, {&_rWarp, T("Warp")}, {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
+        {&_rSnap, snapLabel()}, {&_rEnh, enhanceLabel()}, {&_rWarp, T("Warp")}, {&_rPdf, T("PDF")},
+        {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
     };
     float x = 12, y = 9, hgt = 28;
     for (auto& b : btns) {
@@ -248,6 +254,7 @@ void QwUi::revealRow(int i) {
 bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     if (paths.empty()) { err = T("No images in that selection"); return false; }
     _list = paths;
+    _results.clear();
     // Whatever was finished earlier comes back ticked: the record outlives the session.
     _listDone.assign(paths.size(), 0);
     int firstOpen = 0;
@@ -368,6 +375,7 @@ void QwUi::newTask() {
     _zoom = 1.f;
     _panX = _panY = 0;
     _hasPrev = false;
+    _results.clear();
     setStatus(T("New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard"));
 }
 
@@ -394,6 +402,31 @@ void QwUi::rebuildCorners() {
     _corners = QwCorners();
     if (!_src.ok()) return;
     buildCorners(_src, _corners, 1400);
+}
+
+void QwUi::setEnhance(int mode) {
+    _enh = std::min(std::max(mode, 0), QW_ENH_COUNT - 1);
+    qwPrefSetInt("enh", _enh);
+    qwPrefFlush();
+    layout();                  // the button carries the mode, so it may change width
+    if (_pts.size() == 4) pointsChanged();   // preview goes through the same cleanup
+    _dirty = true;
+}
+
+void QwUi::cycleEnhance() { setEnhance((_enh + 1) % QW_ENH_COUNT); }
+
+const char* QwUi::enhanceLabel() const {
+    static char buf[96];
+    snprintf(buf, sizeof buf, T("Cleanup: %s"), T(qwEnhanceLabel(_enh)));
+    return buf;
+}
+
+void QwUi::setDpi(int dpi) {
+    if (dpi != 150 && dpi != 200 && dpi != 300 && dpi != 400 && dpi != 600) dpi = 300;
+    _dpi = dpi;
+    qwPrefSetInt("dpi", _dpi);
+    qwPrefFlush();
+    setStatus(_dpi == 300 ? T("Scan resolution: 300 dpi") : T("Scan resolution changed"));
 }
 
 void QwUi::setSnap(bool on) {
@@ -538,6 +571,7 @@ void QwUi::refreshPreview() {
 
     Img out = warpByQuad(_prevSrc, qs, std::max(2, (int)std::lround(ow * s)),
                          std::max(2, (int)std::lround(oh * s)));
+    qwEnhance(out, _enh);   // what the panel shows is what gets written
     if (!out.ok()) { _hasPrev = false; return; }
     _prev = std::move(out);
     _hasPrev = true;
@@ -570,6 +604,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
 
     Img out = warpByQuad(_src, o, ow, oh);
     if (!out.ok()) { err = T("Warp failed"); return false; }
+    qwEnhance(out, _enh);
     _lastOut = out;
 
     namespace fs = std::filesystem;
@@ -599,8 +634,12 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     }
 
     std::string p = pathToUtf8(target);
-    if (!saveImageFile(out, p.c_str())) { err = std::string(T("Cannot write file: ")) + p; return false; }
+    if (!saveImageFile(out, p.c_str(), 95, _dpi)) {
+        err = std::string(T("Cannot write file: ")) + p;
+        return false;
+    }
     savedPath = p;
+    if (_results.size() < 400) _results.push_back(p);
     if (!_path.empty()) qwProgressMark(_path, p);   // survives a restart
     qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
     qwPrefFlush();
@@ -610,6 +649,72 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     setStatus(msg);
     _dirty = true;
     if (_list.size() > 1) advanceAfterSave();   // batch: straight on to the next image
+    return true;
+}
+
+// ---------------------------------------------------------------- PDF
+
+bool QwUi::savePdf(std::string& savedPath, std::string& err) {
+    std::vector<QwPdfPage> pages;
+
+    // Every page is re-encoded from pixels at 92, even when the file on disk is already a
+    // JPEG: a CMYK or progressive JPEG embedded as-is would be a page some readers refuse,
+    // and the second generation is invisible at 92.
+    auto addImage = [&](const Img& img) {
+        QwPdfPage page;
+        page.w = img.w;
+        page.h = img.h;
+        page.c = img.c;
+        page.dpi = _dpi;
+        if (!encodeImageToMemory(img, "jpg", 92, page.jpeg)) return false;
+        pages.push_back(std::move(page));
+        return true;
+    };
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const auto& path : _results) {
+        if (!fs::is_regular_file(pathFromUtf8(path), ec)) continue;
+        Img img = loadImageFile(path.c_str());
+        if (!img.ok()) continue;
+        if (!addImage(img)) { err = T("PDF export failed"); return false; }
+    }
+    // Nothing written yet this session, but there is a warp in hand: the PDF is that one page.
+    if (pages.empty() && _lastOut.ok()) {
+        if (!addImage(_lastOut)) { err = T("PDF export failed"); return false; }
+    }
+    if (pages.empty()) { err = T("Nothing to put in a PDF yet"); return false; }
+
+    fs::path dir;
+    if (!_path.empty()) dir = pathFromUtf8(_path).parent_path();
+    if (dir.empty()) {
+        const std::string last = qwPrefGet("lastdir", "");
+        if (!last.empty() && fs::is_directory(pathFromUtf8(last), ec)) dir = pathFromUtf8(last);
+    }
+    if (dir.empty()) dir = fs::current_path();
+    const std::string base = _outBase.empty() ? T("Result") : _outBase;
+
+    fs::path target;
+    for (int i = 1; i < 1000; ++i) {
+        std::string name = base + T("_scanned") + (i == 1 ? "" : std::to_string(i)) + ".pdf";
+        target = dir / pathFromUtf8(name);
+        if (!fs::exists(target)) break;
+    }
+    const std::string p = pathToUtf8(target);
+    if (!qwWritePdf(p.c_str(), pages, err)) {
+        if (err.empty()) err = T("Cannot write file: ") + p;
+        else err = std::string(T("Cannot write file: ")) + p;
+        return false;
+    }
+    savedPath = p;
+    qwPrefSet("lastdir", pathToUtf8(dir));
+    qwPrefFlush();
+
+    char msg[1024];
+    snprintf(msg, sizeof msg, T("Saved %s (%d pages, %d dpi)"), p.c_str(), (int)pages.size(), _dpi);
+    setStatus(msg);
+    toast(msg, true);
+    _dirty = true;
     return true;
 }
 
@@ -634,6 +739,9 @@ void QwUi::mouseMove(float x, float y) {
         else if (_rFit.has(x, y)) hb = 7;
         else if (_rRatio.has(x, y)) hb = 8;
         else if (_rLang.has(x, y)) hb = 9;
+        else if (_rTheme.has(x, y)) hb = 10;
+        else if (_rEnh.has(x, y)) hb = 11;
+        else if (_rPdf.has(x, y)) hb = 12;
     }
     if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
     {
@@ -704,6 +812,8 @@ void QwUi::mouseDown(float x, float y, bool right, bool cmd) {
         else if (_rRatio.has(x, y)) _pressBtn = 8;
         else if (_rLang.has(x, y)) _pressBtn = 9;
         else if (_rTheme.has(x, y)) _pressBtn = 10;
+        else if (_rEnh.has(x, y)) _pressBtn = 11;
+        else if (_rPdf.has(x, y)) _pressBtn = 12;
         return;
     }
     if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
@@ -845,6 +955,8 @@ void QwUi::mouseUp(float x, float y) {
         else if (_rRatio.has(x, y)) b = 8;
         else if (_rLang.has(x, y)) b = 9;
         else if (_rTheme.has(x, y)) b = 10;
+        else if (_rEnh.has(x, y)) b = 11;
+        else if (_rPdf.has(x, y)) b = 12;
         if (b == _pressBtn) {
             switch (b) {
                 case 0: _req = QW_REQ_OPEN; break;
@@ -892,6 +1004,18 @@ void QwUi::mouseUp(float x, float y) {
                     setStatus(mode == 2 ? T("Dark theme")
                                         : (mode == 1 ? T("Light theme") : T("Theme follows the system")));
                     _dirty = true;
+                    break;
+                }
+                case 11: {   // enhance: Original -> Grayscale -> Black & white -> Shadow off
+                    cycleEnhance();
+                    setStatus(_enh == QW_ENH_OFF
+                                  ? T("Cleanup off: the scan is left as it comes out of the warp")
+                                  : std::string(T("Cleanup: ")) + T(qwEnhanceLabel(_enh)));
+                    break;
+                }
+                case 12: {   // one PDF of the whole run
+                    std::string p, e;
+                    if (!savePdf(p, e)) setStatus(e);
                     break;
                 }
                 default: break;
@@ -1372,7 +1496,9 @@ void QwUi::build(std::vector<QwCmd>& out) {
     struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
         {_rOpen, T("Open"), 0, false}, {_rPaste, T("Paste"), 1, false}, {_rNew, T("New"), 2, false},
         {_rDetect, T("Detect"), 3, false}, {_rSnap, snapLabel(), 4, !_src.ok()},
+        {_rEnh, enhanceLabel(), 11, false},
         {_rWarp, T("Warp"), 5, _pts.size() != 4},
+        {_rPdf, T("PDF"), 12, _pts.size() != 4 && !_lastOut.ok()},
         {_rClear, T("Clear"), 6, _pts.empty()}, {_rFit, T("Fit"), 7, !_src.ok()},
     };
     char ratioLabel[64];

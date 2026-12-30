@@ -54,7 +54,13 @@ Img loadImageFile(const char* path);
 // Grayscale files come back as 3 channels, because a list wants colour.
 Img loadImageThumb(const char* path, int maxSide);
 // Format comes from the extension of `path`; quality only matters for lossy formats.
-bool saveImageFile(const Img& img, const char* path, int quality = 95);
+// `dpi` writes the resolution into the file (PNG pHYs, JPEG/JFIF density) so a print comes
+// out at the size a scan of that resolution should be; 0 leaves the file without one.
+bool saveImageFile(const Img& img, const char* path, int quality = 95, int dpi = 0);
+// Encode into memory instead of a file, format from `ext` ("jpg", "png"). A PDF page wants
+// JPEG bytes it can embed as they are, and nothing here should go through a temp file.
+bool encodeImageToMemory(const Img& img, const char* ext, int quality,
+                         std::vector<unsigned char>& out);
 #ifndef __APPLE__
 // PNG bytes in memory, for the clipboard. The macOS back end hands ImageIO the pixels
 // instead, so this exists only where the stb writers do the work.

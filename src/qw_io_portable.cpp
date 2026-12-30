@@ -9,6 +9,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../third_party/stb/stb_image_write.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -227,6 +228,52 @@ void writeToMemory(void* ctx, void* data, int size) {
     const unsigned char* p = static_cast<const unsigned char*>(data);
     out->insert(out->end(), p, p + size);
 }
+
+unsigned crc32Of(const unsigned char* p, size_t n) {
+    static unsigned table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (unsigned i = 0; i < 256; ++i) {
+            unsigned c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        ready = true;
+    }
+    unsigned c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+void be32(std::vector<unsigned char>& v, unsigned x) {
+    v.push_back((unsigned char)(x >> 24));
+    v.push_back((unsigned char)(x >> 16));
+    v.push_back((unsigned char)(x >> 8));
+    v.push_back((unsigned char)x);
+}
+
+// stb writes no resolution chunk, so printing a PNG gave whatever the viewer guessed.
+// pHYs is 9 bytes of payload: dots per metre, twice, then a "this is metres" flag.
+// It goes straight after IHDR, which is always the first chunk.
+bool addPngDpi(std::vector<unsigned char>& png, int dpi) {
+    static const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (png.size() < 33 || std::memcmp(png.data(), sig, 8) != 0) return false;
+    if (std::memcmp(png.data() + 12, "IHDR", 4) != 0) return false;
+    const unsigned perMetre = (unsigned)std::lround((double)dpi / 0.0254);
+
+    std::vector<unsigned char> chunk;
+    be32(chunk, 9);
+    const char tag[4] = {'p', 'H', 'Y', 's'};
+    chunk.insert(chunk.end(), tag, tag + 4);
+    be32(chunk, perMetre);
+    be32(chunk, perMetre);
+    chunk.push_back(1);
+    be32(chunk, crc32Of(chunk.data() + 4, chunk.size() - 4));
+
+    const size_t at = 8 + 4 + 4 + 13 + 4;   // after sig, IHDR length+type+data+crc
+    png.insert(png.begin() + (long)at, chunk.begin(), chunk.end());
+    return true;
+}
 }  // namespace
 
 bool encodePngToMemory(const Img& img, std::vector<unsigned char>& out) {
@@ -245,7 +292,7 @@ bool encodePngToMemory(const Img& img, std::vector<unsigned char>& out) {
                                   src->px.data(), src->w * src->c) != 0;
 }
 
-bool saveImageFile(const Img& img, const char* path, int quality) {
+bool saveImageFile(const Img& img, const char* path, int quality, int dpi) {
     if (!img.ok() || !path) return false;
     int fmt = qwFormatFromPath(path);
     if (!qwFormatCanWrite(fmt)) fmt = QW_FMT_PNG;   // unknown extension: PNG
@@ -265,6 +312,19 @@ bool saveImageFile(const Img& img, const char* path, int quality) {
         for (size_t i = 0, n = (size_t)src->w * src->h; i < n; i++)
             for (int k = 0; k < 3; k++) gray3.px[i * 3 + k] = src->px[i];
         src = &gray3;
+    }
+
+    // PNG carries its resolution best, and stb has no way to ask: build the bytes, patch in a
+    // pHYs chunk, then write.
+    if (fmt == QW_FMT_PNG && dpi > 0) {
+        std::vector<unsigned char> bytes;
+        if (!encodePngToMemory(*src, bytes)) return false;
+        addPngDpi(bytes, dpi);
+        FILE* f = openUtf8(path, "wb");
+        if (!f) return false;
+        const bool ok = fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        fclose(f);
+        return ok;
     }
 
     FILE* f = openUtf8(path, "wb");
@@ -294,4 +354,28 @@ bool saveImageFile(const Img& img, const char* path, int quality) {
     }
     fclose(f);
     return rc != 0 && sink.ok;
+}
+
+bool encodeImageToMemory(const Img& img, const char* ext, int quality,
+                         std::vector<unsigned char>& out) {
+    out.clear();
+    if (!img.ok() || !ext) return false;
+    const std::string name = std::string("x.") + ext;
+    const int fmt = qwFormatFromPath(name.c_str());
+    if (fmt == QW_FMT_PNG || fmt == QW_FMT_UNKNOWN) return encodePngToMemory(img, out);
+    if (fmt != QW_FMT_JPEG) return false;
+
+    Img flat;
+    const Img* src = &img;
+    if (img.c != 1 && img.c != 3) {   // stb wants 1 or 3 for JPEG
+        flat = Img(img.w, img.h, 3);
+        for (size_t i = 0, n = (size_t)img.w * img.h; i < n; i++)
+            for (int k = 0; k < 3; k++) flat.px[i * 3 + k] = img.px[i * img.c + k];
+        src = &flat;
+    }
+    if (quality < 1) quality = 1;
+    if (quality > 100) quality = 100;
+    out.reserve((size_t)src->w * src->h / 4 + 1024);
+    return stbi_write_jpg_to_func(writeToMemory, &out, src->w, src->h, src->c, src->px.data(),
+                                  quality) != 0;
 }

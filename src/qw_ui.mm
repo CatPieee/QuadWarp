@@ -5,6 +5,8 @@
 #include "qw_snap.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
+#include "qw_enhance.h"
+#include "qw_pdf.h"
 #include "qw_io.h"
 #include "qw_cli.h"
 #include "qw_progress.h"
@@ -1125,7 +1127,8 @@ static const CGFloat kLoupeMargin = 14;
         url = [url URLByAppendingPathExtension:
                          [NSString stringWithUTF8String:qwFormatExt(_format)]];
     }
-    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, 95);
+    // 300 dpi: a squared-up page is meant to be printed, and without it the viewer guesses.
+    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, 95, 300);
     if (!ok) {
         NSAlert* a = [NSAlert new];
         a.messageText = TL("Save failed");
@@ -1203,6 +1206,9 @@ static const CGFloat kLoupeMargin = 14;
 @interface QWController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate,
                                    NSTableViewDataSource, NSTableViewDelegate>
 - (void)showToast:(NSString*)msg;
+- (int)enhMode;
+- (void)rememberPage:(NSString*)path;
+- (void)applyEnhance;
 @end
 
 @implementation QWController {
@@ -1214,6 +1220,7 @@ static const CGFloat kLoupeMargin = 14;
     NSTextField* _prevInfo;
     NSTextField* _prevCap;
     NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit, *_btnSnap;
+    NSButton *_btnEnh, *_btnPdf;
     NSPopUpButton* _popup;
     NSTextField *_fldW, *_fldH, *_status, *_chip, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
@@ -1238,6 +1245,7 @@ static const CGFloat kLoupeMargin = 14;
     NSScrollView* _listPane;
     NSTableView* _table;
     NSMutableArray<NSString*>* _files;
+    NSMutableArray<NSString*>* _pdfPages;   // this session's saved results, for one PDF
     NSMutableIndexSet* _doneIdx;
     NSTextField* _listHead;      // "3 of 5 done" above the batch list
     QWListBar* _listBar;         // the same figure as a progress bar
@@ -1781,6 +1789,10 @@ static const int kRatioCount = 11;
     _btnDetect.toolTip = TL("⌘I: find the quadrilateral that looks most like a sheet or screen");
     _btnSnap = mkButton(TL("Snap: On"), self, @selector(doSnap:));
     _btnSnap.toolTip = TL("Magnetic corners: a dragged point jumps onto the nearest strong corner (⇧⌘S)");
+    _btnEnh = mkButton(TL("Cleanup: Original"), self, @selector(doEnhance:));
+    _btnEnh.toolTip = TL("Document cleanup: Original, Grayscale, Black & white, Shadow off");
+    _btnPdf = mkButton(TL("PDF"), self, @selector(doPdf:));
+    _btnPdf.toolTip = TL("One PDF of every page this session produced");
     _btnClear = mkButton(TL("Clear points"), self, @selector(doClearPoints:));
     _btnFit = mkButton(TL("Fit"), self, @selector(doFit:));
     _chkAuto = mkCheck(TL("Auto-detect on load"), self, @selector(chkChanged:), YES);
@@ -1803,8 +1815,8 @@ static const int kRatioCount = 11;
 
     _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, mkSep(),
                                               _ratioLabel, _popup, _wLabel, _fldW, _hLabel, _fldH,
-                                              mkSep(), _btnWarp, _btnDetect, _btnSnap, _btnClear,
-                                              _btnFit, mkSep(), _btnTheme, nil];
+                                              mkSep(), _btnWarp, _btnDetect, _btnSnap, _btnEnh,
+                                              _btnPdf, _btnClear, _btnFit, mkSep(), _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
 
     // canvas
@@ -1822,6 +1834,7 @@ static const int kRatioCount = 11;
 
     // batch list on the left (hidden while there is only one image)
     _files = [NSMutableArray array];
+    _pdfPages = [NSMutableArray array];
     _doneIdx = [NSMutableIndexSet indexSet];
     _selIdx = -1;
     _listPane = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 26, 236, 770)];
@@ -1893,6 +1906,7 @@ static const int kRatioCount = 11;
 
     [self followSystemTheme];
     [self applySnap];              // restore the magnet before the first click
+    [self applyEnhance];           // and the cleanup mode, which the button carries
     [self layoutAll];
     [_win makeKeyAndOrderFront:nil];
     [_win makeFirstResponder:_canvas];
@@ -2002,6 +2016,106 @@ static BOOL systemPrefersDark(void) {
     [self chkChanged:box];
 }
 
+// Document cleanup: remembered between launches, and it changes what the panel shows at
+// once, because the preview runs through the same filter as the file does.
+- (int)enhMode {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    if (![d objectForKey:@"Cleanup"]) return QW_ENH_OFF;
+    const int v = (int)[d integerForKey:@"Cleanup"];
+    return (v >= 0 && v < QW_ENH_COUNT) ? v : QW_ENH_OFF;
+}
+
+- (void)applyEnhance {
+    _btnEnh.title = [NSString stringWithFormat:@"%@%@", TL("Cleanup: "), TL(qwEnhanceLabel([self enhMode]))];
+    [_debounce invalidate];
+    _debounce = [NSTimer scheduledTimerWithTimeInterval:0.05 target:self
+                                               selector:@selector(refreshPreview)
+                                               userInfo:nil repeats:NO];
+    [self layoutAll];   // the label got wider or narrower
+}
+
+- (void)doEnhance:(id)sender {
+    const int next = ([self enhMode] + 1) % QW_ENH_COUNT;
+    [NSUserDefaults.standardUserDefaults setInteger:next forKey:@"Cleanup"];
+    [self applyEnhance];
+    [self setStatus:(next == QW_ENH_OFF ? TL("Cleanup off: the scan is left as it comes out of the warp")
+                                        : [NSString stringWithFormat:@"%@%@", TL("Cleanup: "),
+                                                                     TL(qwEnhanceLabel(next))])];
+}
+
+- (void)rememberPage:(NSString*)path {
+    if (!path.length) return;
+    // A page is a page: the PDF follows the order the session wrote them in.
+    for (NSString* old in _pdfPages)
+        if ([old isEqualToString:path]) return;
+    if (_pdfPages.count < 400) [_pdfPages addObject:path];
+}
+
+// One PDF of the whole session. Pages come from the files already written, so the PDF holds
+// exactly what the user has, in order; with nothing written yet, the current warp is the page.
+- (void)doPdf:(id)sender {
+    std::vector<QwPdfPage> pages;
+    for (NSString* path in _pdfPages) {
+        Img img = loadImageFile(path.fileSystemRepresentation);
+        if (!img.ok()) continue;
+        QwPdfPage page;
+        page.w = img.w;
+        page.h = img.h;
+        page.c = img.c;
+        page.dpi = 300;
+        if (!encodeImageToMemory(img, "jpg", 92, page.jpeg)) continue;
+        pages.push_back(std::move(page));
+    }
+    NSString* folder = _srcPath.length ? _srcPath.stringByDeletingLastPathComponent
+                                      : (_lastDir ?: NSHomeDirectory());
+    if (!pages.empty() && ![_canvas hasImage]) {
+        // no current image but pages exist: still fine, the folder comes from the last save
+        folder = _lastDir.length ? _lastDir : folder;
+    }
+    if (pages.empty()) {
+        if (![_canvas hasImage] || _canvas.pointCount != 4) {
+            [self setStatus:TL("Nothing to put in a PDF yet")];
+            return;
+        }
+        NSSize os = [self outSize];
+        float q[8];
+        [_canvas getQuad:q];
+        Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+        if (!out.ok()) { [self setStatus:TL("PDF export failed")]; return; }
+        qwEnhance(out, [self enhMode]);
+        QwPdfPage page;
+        page.w = out.w;
+        page.h = out.h;
+        page.c = out.c;
+        page.dpi = 300;
+        if (!encodeImageToMemory(out, "jpg", 92, page.jpeg)) {
+            [self setStatus:TL("PDF export failed")];
+            return;
+        }
+        pages.push_back(std::move(page));
+    }
+
+    NSString* base = _outBase.length ? _outBase : TL("Result");
+    NSString* name = [base stringByAppendingString:TL("_scanned")];
+    NSString* path = [folder stringByAppendingPathComponent:[name stringByAppendingString:@".pdf"]];
+    for (int i = 2; i < 1000; ++i) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) break;
+        path = [folder stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"%@%d.pdf", name, i]];
+    }
+    std::string err;
+    if (!qwWritePdf(path.fileSystemRepresentation, pages, err)) {
+        [self setStatus:TL("PDF export failed")];
+        return;
+    }
+    _lastDir = folder;
+    NSString* msg = [NSString stringWithFormat:TL("Saved %s (%d pages, %d dpi)"),
+                                               path.fileSystemRepresentation,
+                                               (int)pages.size(), 300];
+    [self setStatus:msg];
+    [self showToast:msg];
+}
+
 - (void)doTheme:(id)sender {
     qwCycleTheme();
     [self applyTheme];
@@ -2023,6 +2137,7 @@ static BOOL systemPrefersDark(void) {
     _btnDetect.title = TL("Smart detect");
     _btnClear.title = TL("Clear points");
     _btnFit.title = TL("Fit");
+    _btnPdf.title = TL("PDF");
     _chkAuto.title = TL("Auto-detect on load");
     _chkPrev.title = TL("Live preview");
     _ratioLabel.stringValue = TL("Output size");
@@ -2676,6 +2791,7 @@ static BOOL systemPrefersDark(void) {
     Img out = warpByQuad(_prevImg, qs, MAX(2, (int)lround(os.width * s)),
                          MAX(2, (int)lround(os.height * s)));
     if (!out.ok()) return;
+    qwEnhance(out, [self enhMode]);   // the panel shows the page as it will be written
     CGImageRef cg = ImgToCGImage(out);
     if (cg) [_preview takeImage:cg];
     _panel.hidden = NO;
@@ -2746,6 +2862,7 @@ static BOOL systemPrefersDark(void) {
     float q[8];
     [_canvas getQuad:q];
     Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+    if (out.ok()) qwEnhance(out, [self enhMode]);
     if (!out.ok()) {
         NSAlert* a = [NSAlert new];
         a.messageText = TL("Processing failed");
@@ -2773,6 +2890,7 @@ static BOOL systemPrefersDark(void) {
                                             if (srcFile.length)
                                                 qwProgressMark(srcFile.fileSystemRepresentation,
                                                                path.fileSystemRepresentation);
+                                            if (path.length) [s2 rememberPage:path];
                                             [s2 finishOneImage];
                                         }];
     _result.batch = inBatch;

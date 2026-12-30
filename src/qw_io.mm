@@ -257,7 +257,7 @@ CGImageRef ImgToCGImage(const Img& img) {
     return cg;
 }
 
-bool saveImageFile(const Img& img, const char* path, int quality) {
+bool saveImageFile(const Img& img, const char* path, int quality, int dpi) {
     if (!img.ok() || !path) return false;
     const int fmt = qwFormatFromPath(path);
     CFStringRef type = typeForFormat(fmt);
@@ -279,10 +279,51 @@ bool saveImageFile(const Img& img, const char* path, int quality) {
             opts[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality] =
                 @(quality / 100.0);
         }
+        if (dpi > 0) {   // PNG gets a pHYs chunk from this, JPEG a JFIF density
+            opts[(__bridge NSString*)kCGImagePropertyDPIWidth] = @(dpi);
+            opts[(__bridge NSString*)kCGImagePropertyDPIHeight] = @(dpi);
+        }
         CGImageDestinationAddImage(dst, cg, (__bridge CFDictionaryRef)opts);
         bool ok = CGImageDestinationFinalize(dst);
         CGImageRelease(cg);
         CFRelease(dst);
         return ok;
+    }
+}
+
+bool encodeImageToMemory(const Img& img, const char* ext, int quality,
+                         std::vector<unsigned char>& out) {
+    out.clear();
+    if (!img.ok() || !ext) return false;
+    const std::string name = std::string("x.") + ext;
+    const int fmt = qwFormatFromPath(name.c_str());
+    CFStringRef type = typeForFormat(fmt);
+    if (!type) return false;
+    @autoreleasepool {
+        CGImageRef cg = ImgToCGImage(img);
+        if (!cg) return false;
+        CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
+        if (!data) { CGImageRelease(cg); return false; }
+        CGImageDestinationRef dst = CGImageDestinationCreateWithData(data, type, 1, NULL);
+        if (!dst) { CFRelease(data); CGImageRelease(cg); return false; }
+
+        NSMutableDictionary* opts = [NSMutableDictionary dictionary];
+        if (fmt == QW_FMT_JPEG || fmt == QW_FMT_HEIC || fmt == QW_FMT_WEBP) {
+            if (quality < 1) quality = 1;
+            if (quality > 100) quality = 100;
+            opts[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality] =
+                @(quality / 100.0);
+        }
+        CGImageDestinationAddImage(dst, cg, (__bridge CFDictionaryRef)opts);
+        const bool ok = CGImageDestinationFinalize(dst);
+        if (ok) {
+            const CFIndex n = CFDataGetLength(data);
+            const UInt8* bytes = CFDataGetBytePtr(data);
+            out.assign(bytes, bytes + n);
+        }
+        CFRelease(dst);
+        CFRelease(data);
+        CGImageRelease(cg);
+        return ok && !out.empty();
     }
 }

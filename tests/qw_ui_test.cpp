@@ -17,6 +17,7 @@
 #include "qw_prefs.h"
 #include "qw_snap.h"
 #include "qw_ui_model.h"
+#include "qw_enhance.h"
 
 namespace fs = std::filesystem;
 
@@ -409,6 +410,63 @@ static void chromePass(const char* sample) {
     check(ringCount() == plain + 1, "the selected handle gets its own halo");
 }
 
+
+// Cleanup and PDF, through the shared model: the button cycles, the label follows, the file
+// that gets written is the cleaned one, and one PDF comes out with a page per result.
+static void exportPass(const char* sample) {
+    printf("\n-- cleanup and PDF --\n");
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(sample, err), "sample loads");
+
+    check(ui.enhance() == QW_ENH_OFF, "cleanup starts off");
+    check(std::string(ui.enhanceLabel()).find(T(qwEnhanceLabel(QW_ENH_OFF))) != std::string::npos,
+          "the button names the mode it is in");
+    ui.cycleEnhance();
+    check(ui.enhance() == QW_ENH_GRAY, "the button cycles to grayscale");
+    check(std::string(ui.enhanceLabel()).find(T(qwEnhanceLabel(QW_ENH_GRAY))) != std::string::npos,
+          "and the label follows");
+    ui.cycleEnhance();
+    ui.cycleEnhance();
+    check(ui.enhance() == QW_ENH_SHADOW, "three presses reach shadow off");
+    ui.cycleEnhance();
+    check(ui.enhance() == QW_ENH_OFF, "the fourth comes back around to Original");
+
+    // the exported file is a one-channel grayscale when the mode says so
+    ui.setEnhance(QW_ENH_GRAY);
+    // the four corners come from detection on load, so there is nothing to click here
+    std::string path, e2;
+    const bool warped = ui.applyWarp(path, e2);
+    check(warped, "the warp still runs with cleanup on");
+    if (warped) {
+        Img out = loadImageFile(path.c_str());
+        check(out.ok() && out.c == 1, "grayscale cleanup writes a one-channel file");
+        std::error_code ec;
+        fs::remove(fs::u8path(path), ec);
+    }
+
+    std::string pdf, e3;
+    const bool wrotePdf = ui.savePdf(pdf, e3);
+    check(wrotePdf, "a PDF is written");
+    if (wrotePdf) {
+        check(fs::exists(fs::u8path(pdf)), "the PDF file is there");
+        check(pdf.size() > 4 && pdf.substr(pdf.size() - 4) == ".pdf", "and it is named as a PDF");
+        FILE* f = fopen(pdf.c_str(), "rb");
+        std::string head;
+        if (f) {
+            char buf[64] = {0};
+            fread(buf, 1, sizeof buf - 1, f);
+            fclose(f);
+            head = buf;
+        }
+        check(head.rfind("%PDF", 0) == 0, "and it starts with a PDF header");
+        std::error_code ec;
+        fs::remove(fs::u8path(pdf), ec);
+    }
+    ui.setEnhance(QW_ENH_OFF);
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -446,6 +504,7 @@ int main(int argc, char** argv) {
     fightPass();
     magnetPass();
     chromePass(sample);
+    exportPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

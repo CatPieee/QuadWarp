@@ -38,7 +38,8 @@ bash scripts/build.sh
 | `include/qw_ui_model.h`, `src/qw_ui_model.cpp` | Platform-independent UI logic: layout, hit-testing, adding/dragging/removing points, zoom and pan, debounced preview, output size and ratio, default export naming, built-in file browser. Front ends only execute draw commands and forward events |
 | `include/qw_snap.h` | `QwSnapFight`: the "the pointer is fighting the magnet, let go" timer. Header-only and platform-free so the three front ends and the tests share one definition |
 | `include/qw_enhance.h`, `src/qw_enhance.cpp` | Document cleanup: grayscale + unsharp mask, Sauvola black & white with a paper-level floor, shadow removal by dividing by a blurred copy |
-| `include/qw_pdf.h`, `src/qw_pdf.cpp` | Multi-page PDF writer: one JPEG per page as `DCTDecode`, page size from pixels ÷ dpi |
+| `include/qw_refine.h`, `src/qw_refine.cpp` | Geometry cleanup after the warp: skew estimate by ink projection, bilinear rotation, margin trim |
+| `include/qw_pdf.h`, `src/qw_pdf.cpp` | Multi-page PDF writer: one JPEG per page as `DCTDecode`, sheet = the scan's own size, A4 or Letter, with an info dictionary |
 | `include/qw_i18n.h`, `src/qw_i18n.cpp` | English/Chinese string table and language detection |
 | `src/qw_ui.mm` | macOS front end: AppKit. Canvas (zoom/pan/drag/loupe/drop), toolbar, live preview panel, result window, menus and shortcuts |
 | `src/ui_win32.cpp` | Windows front end: Win32 + GDI. Double buffering, system open dialog, `Ctrl+V` from CF_DIB, dropped files, DPI left to the system |
@@ -159,15 +160,39 @@ Both call sites matter and must stay in step: `QwUi::refreshPreview()` (the pane
 `QwUi::applyWarp()` (the file). macOS has its own pair in `qw_ui.mm` — `-refreshPreview` and
 `-doWarp:` — because it does not use the shared model.
 
+## Refine
+
+`include/qw_refine.h`, `src/qw_refine.cpp`. Runs after `warpByQuad()` and before `qwEnhance()`,
+in `refreshPreview()` and `applyWarp()` alike, so the panel and the file take the same path.
+
+- `qwEstimateSkew()` — the page is scaled to 640 px on its long side and reduced to a 1-channel
+  ink mask (`< 0.55 ×` paper level, the 75th percentile again). For every angle in ±6° at 0.2°
+  steps the mask is projected onto rows, and the score is the sum of squared differences between
+  neighbouring row counts: level text gives one tall spike per line and empty rows between, tilted
+  text smears. The angle with the highest score wins. Cheap, and it needs no line detection.
+- `qwRotate()` — bilinear, same canvas, out-of-bounds filled with paper white. Same-size rather
+  than cropped so nothing silently falls off the edge; the trim step is what removes corners.
+- `qwTrimMargins()` — a row/column is margin when its ink range is ≤ 28 levels (flat) **and**
+  either it is within ±45 of the paper level (blank paper) or the thickness already cut on that
+  side is < 24 px (a thin dark sliver, like a desk edge or a page border). Per-edge cap is a third
+  of the side, then 2 px of paper are put back, and the result never drops below 32 px.
+- `qwRefine()` applies straighten first, then trim, and reports both (`skewDeg`, `cut[4]`) so the
+  status line can say what happened. Straighten does nothing below 0.25°.
+
 ## PDF
 
 `include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no
 re-encoding second generation inside the writer, no library. Object numbering is fixed: 1
-catalog, 2 page tree, then `page, image, content` triples. The xref table is written by hand from
-the byte offsets collected while the body is built.
+catalog, 2 page tree, 3 info, then `page, image, content` triples. The xref table is written by
+hand from the byte offsets collected while the body is built.
 
-Page size in points is `pixels ÷ dpi × 72`, so the PDF answers "how big is this on paper" the
-same way the file's own metadata does.
+`QwPdfLayout` decides the sheet. `QW_PDF_FIT` keeps the old behaviour, page size in points is
+`pixels ÷ dpi × 72`. `QW_PDF_A4` (595.276 × 841.890) and `QW_PDF_LETTER` (612 × 792) swap width
+and height for a landscape scan, then scale the image by `min(availW/wPt, availH/hPt)` and centre
+it, leaving `marginPt` (18) all round. `qwPdfSheet()` is the pure geometry helper the tests call.
+
+The info dictionary carries the file's base name as Title, plus Producer, Creator and
+CreationDate, so a viewer shows the page name instead of "Untitled".
 
 `encodeImageToMemory(img, "jpg", quality, out)` is what feeds it: ImageIO into a
 `CFMutableData` on macOS, `stbi_write_jpg_to_func` elsewhere. Both back ends of `saveImageFile`

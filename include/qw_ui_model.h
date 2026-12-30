@@ -116,6 +116,16 @@ public:
     // Document cleanup, applied to the warped result: Original, Grayscale, Black & white,
     // Shadow off. Both the preview and the file that gets written go through it, so what
     // you see in the panel is what lands on disk.
+    // Geometry after the warp: Off, Straighten (rotate out the residual skew), Straighten + trim
+    // (then cut the uniform border). Runs before the cleanup, so the filters see the final page.
+    void setRefine(int mode);
+    int refine() const { return _refine; }
+    void cycleRefine();
+    const char* refineLabel() const;   // "Refine: Off" ... on the toolbar button
+    // PDF sheet: QW_PDF_FIT / QW_PDF_A4 / QW_PDF_LETTER from qw_pdf.h.
+    void setPdfSize(int size);
+    int pdfSize() const { return _pdfSize; }
+
     void setEnhance(int mode);
     int enhance() const { return _enh; }
     void cycleEnhance();
@@ -239,6 +249,8 @@ private:
     QwCorners _corners;      // magnetic snap target map, rebuilt per image
     bool _snapOn = true;
     int _enh = 0;             // QwEnhance mode for the output
+    int _refine = 0;          // QwRefine mode: straighten and trim before the cleanup
+    int _pdfSize = 1;         // QwPdfSize for the export: A4 by default
     int _dpi = 300;           // scan resolution written into files and used for PDF pages
     QwSnapFight _snapFight;  // gives up on the magnet when the pointer keeps fighting it
     int _snapMark = -1;      // the corner the magnet just landed on, for the brackets
@@ -254,7 +266,7 @@ private:
     std::vector<std::vector<QwPt>> _undo;
 
     QwRect _rOpen, _rPaste, _rNew, _rDetect, _rSnap, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
-    QwRect _rEnh, _rPdf;      // enhance cycle, and PDF export
+    QwRect _rEnh, _rPdf, _rRefine;   // cleanup cycle, PDF export, geometry cycle
     float _sepX[2] = {0.f, 0.f};   // the two vertical rules that group the toolbar
     float _sepY = 0.f, _sepH = 0.f;
     QwRect _rCanvas, _rPanel;

@@ -80,10 +80,36 @@ panel never lies about what you are about to get:
 The choice is remembered between launches. There is no "apply" step: change it and the preview
 follows.
 
+## Refine
+
+Four corners get you close; the page left over is still a photograph of paper. The **Refine**
+button sits next to Cleanup and cycles three states, applied to the warped page before the
+cleanup runs:
+
+- **Off** — the page is left exactly where the four corners put it.
+- **Straighten** — measures the leftover tilt (ink projected onto rows and columns, searched
+  ±6° in 0.2° steps) and turns the page level. Below 0.25° it does nothing: resampling for a
+  tilt nobody can see only costs sharpness.
+- **Straighten + trim** — then cuts the desk edge off. A row or column counts as margin when it
+  is nearly flat and either close to the paper's own brightness or already only a thin sliver;
+  every edge is capped at a third of the side and 2 px of paper are left so the cut line is not
+  visible. A page filled to the edge stays as it is.
+
+Straightening is reported in the status line (`straightened 2.5°`, `trimmed`) so you can see what
+happened. On macOS the same three states are in **Process ▸ Refine**.
+
 **PDF** writes one file with every page this session finished, in list order, next to the source
-(`<name>_scanned.pdf` / `<name>_扫描件.pdf`). Page geometry comes from the pixel size and the scan
-resolution, so a 300 dpi A4 page lands at 595 × 842 pt rather than "some size the viewer guesses".
-If nothing has been saved yet, the PDF is just the current warp.
+(`<name>_scanned.pdf` / `<name>_扫描件.pdf`). The sheet is chosen in **Process ▸ PDF page**
+(macOS) and defaults to A4:
+
+- **Fit the scan** — the page is as big as the scan, exactly as before.
+- **A4** / **Letter** — the scan is scaled to fit inside the sheet minus an 18 pt margin and
+  centred, so the page matches the paper in the printer. A landscape scan automatically gets a
+  landscape sheet.
+
+The document itself carries Title (the file's base name), Producer, Creator and CreationDate, so
+a viewer's title bar shows the page name instead of `Untitled`. If nothing has been saved yet,
+the PDF is just the current warp.
 
 Files carry their resolution: 300 dpi by default, written into PNG (`pHYs`) and JPEG (JFIF
 density) alike, which is what makes "print at actual size" behave.

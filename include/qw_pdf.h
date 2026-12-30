@@ -8,6 +8,20 @@
 #include <string>
 #include <vector>
 
+// Page geometry. Fit makes the page exactly the scan; A4 and Letter put the scan on a sheet the
+// printer actually has, centred, with a margin, and the orientation follows the scan.
+enum QwPdfSize {
+    QW_PDF_FIT = 0,
+    QW_PDF_A4,
+    QW_PDF_LETTER,
+    QW_PDF_SIZE_COUNT
+};
+
+struct QwPdfLayout {
+    int size = QW_PDF_FIT;
+    double marginPt = 18.0;   // only used by A4 / Letter
+};
+
 struct QwPdfPage {
     std::vector<unsigned char> jpeg;   // baseline JPEG bytes, exactly as stored in the file
     int w = 0, h = 0;
@@ -18,3 +32,12 @@ struct QwPdfPage {
 // Write `pages` to `path` in order. Returns false and fills `err` if the file cannot be
 // written; an empty page list is refused rather than producing a PDF no viewer will open.
 bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::string& err);
+// Same, with a page size and margin. `title` goes into the document info dictionary; pass an
+// empty string to have the file name used instead.
+bool qwWritePdfWith(const char* path, const std::vector<QwPdfPage>& pages, const QwPdfLayout& layout,
+                    const char* title, std::string& err);
+
+// i18n key for a page size ("Fit the scan", "A4", "Letter").
+const char* qwPdfSizeLabel(int size);
+// Sheet size in points, orientation already applied to `w` x `h`.
+void qwPdfSheet(int size, int imgW, int imgH, double& wPt, double& hPt);

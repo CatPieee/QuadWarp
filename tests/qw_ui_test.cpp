@@ -18,6 +18,8 @@
 #include "qw_snap.h"
 #include "qw_ui_model.h"
 #include "qw_enhance.h"
+#include "qw_refine.h"
+#include "qw_pdf.h"
 
 namespace fs = std::filesystem;
 
@@ -445,6 +447,18 @@ static void exportPass(const char* sample) {
         std::error_code ec;
         fs::remove(fs::u8path(path), ec);
     }
+
+    // Refine: the button cycles, the label follows, and the file it writes is the trimmed page.
+    check(ui.refine() == QW_REFINE_OFF, "refine starts off");
+    ui.cycleRefine();
+    check(ui.refine() == QW_REFINE_STRAIGHTEN, "one press is straighten");
+    check(std::string(ui.refineLabel()).find(T(qwRefineLabel(QW_REFINE_STRAIGHTEN))) != std::string::npos,
+          "and the label says so");
+    ui.cycleRefine();
+    check(ui.refine() == QW_REFINE_STRAIGHTEN_TRIM, "two presses add the trim");
+    ui.cycleRefine();
+    check(ui.refine() == QW_REFINE_OFF, "three come back around to off");
+    check(ui.pdfSize() == QW_PDF_A4, "the PDF sheet defaults to A4");
 
     std::string pdf, e3;
     const bool wrotePdf = ui.savePdf(pdf, e3);

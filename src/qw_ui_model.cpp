@@ -7,6 +7,7 @@
 #include "qw_theme.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
+#include "qw_refine.h"
 
 #include <algorithm>
 #include <chrono>
@@ -40,6 +41,15 @@ double nowSec() {
 
 float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 
+// "1.9 MB" for the status line: the question after every save is whether it fits in an email.
+std::string humanBytes(long long n) {
+    char buf[64];
+    if (n < 1024) snprintf(buf, sizeof buf, "%lld B", n);
+    else if (n < 1024 * 1024) snprintf(buf, sizeof buf, "%.0f KB", n / 1024.0);
+    else snprintf(buf, sizeof buf, "%.1f MB", n / (1024.0 * 1024.0));
+    return buf;
+}
+
 // 0 auto / 1 1:1 / 2 4:3 / 3 3:4 / 4 16:9 / 5 A4 portrait / 6 A4 landscape
 const float kRatios[] = {-1.f, 1.f, 4.f / 3.f, 3.f / 4.f, 16.f / 9.f, 210.f / 297.f, 297.f / 210.f};
 const char* const kRatioNames[] = {"Auto", "1:1", "4:3", "3:4", "16:9", "A4 portrait", "A4 landscape"};
@@ -51,6 +61,8 @@ QwUi::QwUi() {
     _ratioIdx = std::min(std::max(qwPrefGetInt("ratio", 0), 0), kRatioCount - 1);
     _snapOn = qwPrefGetInt("snap", 1) != 0;   // the magnet is on until it gets in the way
     _enh = std::min(std::max(qwPrefGetInt("enh", 0), 0), QW_ENH_COUNT - 1);
+    _refine = std::min(std::max(qwPrefGetInt("refine", 0), 0), QW_REFINE_COUNT - 1);
+    _pdfSize = std::min(std::max(qwPrefGetInt("pdfsize", QW_PDF_A4), 0), QW_PDF_SIZE_COUNT - 1);
     const int dpi = qwPrefGetInt("dpi", 300);
     _dpi = (dpi == 150 || dpi == 200 || dpi == 300 || dpi == 400 || dpi == 600) ? dpi : 300;
 }
@@ -101,7 +113,8 @@ void QwUi::layout() {
 
     struct { QwRect* r; const char* label; } btns[] = {
         {&_rOpen, T("Open")}, {&_rPaste, T("Paste")}, {&_rNew, T("New")}, {&_rDetect, T("Detect")},
-        {&_rSnap, snapLabel()}, {&_rEnh, enhanceLabel()}, {&_rWarp, T("Warp")}, {&_rPdf, T("PDF")},
+        {&_rSnap, snapLabel()}, {&_rRefine, refineLabel()}, {&_rEnh, enhanceLabel()},
+        {&_rWarp, T("Warp")}, {&_rPdf, T("PDF")},
         {&_rClear, T("Clear")}, {&_rFit, T("Fit")},
     };
     float x = 12, y = 9, hgt = 28;
@@ -404,6 +417,31 @@ void QwUi::rebuildCorners() {
     buildCorners(_src, _corners, 1400);
 }
 
+void QwUi::setRefine(int mode) {
+    _refine = std::min(std::max(mode, 0), QW_REFINE_COUNT - 1);
+    qwPrefSetInt("refine", _refine);
+    qwPrefFlush();
+    layout();
+    if (_pts.size() == 4) pointsChanged();
+    _dirty = true;
+}
+
+void QwUi::cycleRefine() { setRefine((_refine + 1) % QW_REFINE_COUNT); }
+
+const char* QwUi::refineLabel() const {
+    static char buf[96];
+    snprintf(buf, sizeof buf, T("Refine: %s"), T(qwRefineLabel(_refine)));
+    return buf;
+}
+
+void QwUi::setPdfSize(int size) {
+    _pdfSize = std::min(std::max(size, 0), QW_PDF_SIZE_COUNT - 1);
+    qwPrefSetInt("pdfsize", _pdfSize);
+    qwPrefFlush();
+    setStatus(_pdfSize == QW_PDF_FIT ? T("PDF page: the size of the scan")
+                                     : std::string(T("PDF page: ")) + T(qwPdfSizeLabel(_pdfSize)));
+}
+
 void QwUi::setEnhance(int mode) {
     _enh = std::min(std::max(mode, 0), QW_ENH_COUNT - 1);
     qwPrefSetInt("enh", _enh);
@@ -571,7 +609,8 @@ void QwUi::refreshPreview() {
 
     Img out = warpByQuad(_prevSrc, qs, std::max(2, (int)std::lround(ow * s)),
                          std::max(2, (int)std::lround(oh * s)));
-    qwEnhance(out, _enh);   // what the panel shows is what gets written
+    qwRefine(out, _refine);   // straighten and trim first: the filters see the final page
+    qwEnhance(out, _enh);     // what the panel shows is what gets written
     if (!out.ok()) { _hasPrev = false; return; }
     _prev = std::move(out);
     _hasPrev = true;
@@ -604,6 +643,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
 
     Img out = warpByQuad(_src, o, ow, oh);
     if (!out.ok()) { err = T("Warp failed"); return false; }
+    const QwRefineResult refined = qwRefine(out, _refine);
     qwEnhance(out, _enh);
     _lastOut = out;
 
@@ -645,7 +685,25 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     qwPrefFlush();
 
     char msg[1024];
-    snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), p.c_str(), ow, oh);
+    if (refined.skewDeg != 0.0 || refined.cutL + refined.cutT + refined.cutR + refined.cutB > 0) {
+        char how[96];
+        if (refined.skewDeg != 0.0 && refined.cutL + refined.cutR + refined.cutT + refined.cutB > 0)
+            snprintf(how, sizeof how, T(", straightened %.1f°, %s"), refined.skewDeg, T("trimmed"));
+        else if (refined.skewDeg != 0.0)
+            snprintf(how, sizeof how, T(", straightened %.1f°"), refined.skewDeg);
+        else
+            snprintf(how, sizeof how, ", %s", T("trimmed"));
+        snprintf(msg, sizeof msg, T("Saved %s (%d × %d%s)"), p.c_str(), out.w, out.h, how);
+    } else {
+        snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), p.c_str(), out.w, out.h);
+    }
+    std::error_code sz;
+    const long long bytes = (long long)fs::file_size(pathFromUtf8(p), sz);
+    if (!sz && bytes > 0) {
+        char withSize[1200];
+        snprintf(withSize, sizeof withSize, "%s · %s", msg, humanBytes(bytes).c_str());
+        snprintf(msg, sizeof msg, "%s", withSize);
+    }
     setStatus(msg);
     _dirty = true;
     if (_list.size() > 1) advanceAfterSave();   // batch: straight on to the next image
@@ -701,7 +759,10 @@ bool QwUi::savePdf(std::string& savedPath, std::string& err) {
         if (!fs::exists(target)) break;
     }
     const std::string p = pathToUtf8(target);
-    if (!qwWritePdf(p.c_str(), pages, err)) {
+    QwPdfLayout layout;
+    layout.size = _pdfSize;
+    layout.marginPt = 18.0;
+    if (!qwWritePdfWith(p.c_str(), pages, layout, base.c_str(), err)) {
         if (err.empty()) err = T("Cannot write file: ") + p;
         else err = std::string(T("Cannot write file: ")) + p;
         return false;
@@ -711,7 +772,14 @@ bool QwUi::savePdf(std::string& savedPath, std::string& err) {
     qwPrefFlush();
 
     char msg[1024];
-    snprintf(msg, sizeof msg, T("Saved %s (%d pages, %d dpi)"), p.c_str(), (int)pages.size(), _dpi);
+    snprintf(msg, sizeof msg, T("Saved %s (%d pages, %d dpi, %s)"), p.c_str(), (int)pages.size(),
+             _dpi, T(qwPdfSizeLabel(_pdfSize)));
+    const long long bytes = (long long)fs::file_size(pathFromUtf8(p), ec);
+    if (bytes > 0) {
+        char withSize[1200];
+        snprintf(withSize, sizeof withSize, "%s · %s", msg, humanBytes(bytes).c_str());
+        snprintf(msg, sizeof msg, "%s", withSize);
+    }
     setStatus(msg);
     toast(msg, true);
     _dirty = true;
@@ -742,6 +810,7 @@ void QwUi::mouseMove(float x, float y) {
         else if (_rTheme.has(x, y)) hb = 10;
         else if (_rEnh.has(x, y)) hb = 11;
         else if (_rPdf.has(x, y)) hb = 12;
+        else if (_rRefine.has(x, y)) hb = 13;
     }
     if (hb != _hoverBtn) { _hoverBtn = hb; _dirty = true; }
     {
@@ -814,6 +883,7 @@ void QwUi::mouseDown(float x, float y, bool right, bool cmd) {
         else if (_rTheme.has(x, y)) _pressBtn = 10;
         else if (_rEnh.has(x, y)) _pressBtn = 11;
         else if (_rPdf.has(x, y)) _pressBtn = 12;
+        else if (_rRefine.has(x, y)) _pressBtn = 13;
         return;
     }
     if (sidebarVisible() && _rList.has(x, y)) {   // pick a row: that becomes the current image
@@ -957,6 +1027,7 @@ void QwUi::mouseUp(float x, float y) {
         else if (_rTheme.has(x, y)) b = 10;
         else if (_rEnh.has(x, y)) b = 11;
         else if (_rPdf.has(x, y)) b = 12;
+        else if (_rRefine.has(x, y)) b = 13;
         if (b == _pressBtn) {
             switch (b) {
                 case 0: _req = QW_REQ_OPEN; break;
@@ -1011,6 +1082,13 @@ void QwUi::mouseUp(float x, float y) {
                     setStatus(_enh == QW_ENH_OFF
                                   ? T("Cleanup off: the scan is left as it comes out of the warp")
                                   : std::string(T("Cleanup: ")) + T(qwEnhanceLabel(_enh)));
+                    break;
+                }
+                case 13: {   // refine: Off -> Straighten -> Straighten + trim
+                    cycleRefine();
+                    setStatus(_refine == QW_REFINE_OFF
+                                  ? T("Refine off: the page is left exactly where the four corners put it")
+                                  : std::string(T("Refine: ")) + T(qwRefineLabel(_refine)));
                     break;
                 }
                 case 12: {   // one PDF of the whole run
@@ -1496,6 +1574,7 @@ void QwUi::build(std::vector<QwCmd>& out) {
     struct B { QwRect r; const char* label; int id; bool disabled; } bs[] = {
         {_rOpen, T("Open"), 0, false}, {_rPaste, T("Paste"), 1, false}, {_rNew, T("New"), 2, false},
         {_rDetect, T("Detect"), 3, false}, {_rSnap, snapLabel(), 4, !_src.ok()},
+        {_rRefine, refineLabel(), 13, false},
         {_rEnh, enhanceLabel(), 11, false},
         {_rWarp, T("Warp"), 5, _pts.size() != 4},
         {_rPdf, T("PDF"), 12, _pts.size() != 4 && !_lastOut.ok()},

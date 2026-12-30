@@ -7,6 +7,7 @@
 #include "qw_theme.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
+#include "qw_refine.h"
 #include "qw_io.h"
 #include "qw_cli.h"
 #include "qw_progress.h"
@@ -1207,6 +1208,11 @@ static const CGFloat kLoupeMargin = 14;
                                    NSTableViewDataSource, NSTableViewDelegate>
 - (void)showToast:(NSString*)msg;
 - (int)enhMode;
+- (int)refineMode;
+- (void)applyRefine;
+- (int)pdfSize;
+- (void)menuPdfSize:(NSMenuItem*)item;
+- (void)menuRefine:(NSMenuItem*)item;
 - (void)rememberPage:(NSString*)path;
 - (void)applyEnhance;
 @end
@@ -1220,7 +1226,7 @@ static const CGFloat kLoupeMargin = 14;
     NSTextField* _prevInfo;
     NSTextField* _prevCap;
     NSButton *_btnOpen, *_btnPaste, *_btnNew, *_btnWarp, *_btnDetect, *_btnClear, *_btnFit, *_btnSnap;
-    NSButton *_btnEnh, *_btnPdf;
+    NSButton *_btnEnh, *_btnPdf, *_btnRefine;
     NSPopUpButton* _popup;
     NSTextField *_fldW, *_fldH, *_status, *_chip, *_ratioLabel, *_wLabel, *_hLabel;
     NSButton *_chkAuto, *_chkPrev;
@@ -1729,6 +1735,32 @@ static const int kRatioCount = 11;
     mi.state = [self snapOn] ? NSControlStateValueOn : NSControlStateValueOff;
     mi = [procMenu addItemWithTitle:TL("Clear points") action:@selector(doClearPoints:) keyEquivalent:@""];
     mi.target = self;
+
+    NSMenuItem* refineItem = [NSMenuItem new];
+    [procMenu addItem:refineItem];
+    NSMenu* refineMenu = [[NSMenu alloc] initWithTitle:TL("Refine")];
+    for (int i = 0; i < QW_REFINE_COUNT; ++i) {
+        NSMenuItem* ri = [refineMenu addItemWithTitle:TL(qwRefineLabel(i))
+                                               action:@selector(menuRefine:)
+                                        keyEquivalent:@""];
+        ri.target = self;
+        ri.tag = i;
+        ri.state = ([self refineMode] == i) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    refineItem.submenu = refineMenu;
+
+    NSMenuItem* pdfItem = [NSMenuItem new];
+    [procMenu addItem:pdfItem];
+    NSMenu* pdfMenu = [[NSMenu alloc] initWithTitle:TL("PDF page")];
+    for (int i = 0; i < QW_PDF_SIZE_COUNT; ++i) {
+        NSMenuItem* pi = [pdfMenu addItemWithTitle:TL(qwPdfSizeLabel(i))
+                                            action:@selector(menuPdfSize:)
+                                     keyEquivalent:@""];
+        pi.target = self;
+        pi.tag = i;
+        pi.state = ([self pdfSize] == i) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    pdfItem.submenu = pdfMenu;
     procItem.submenu = procMenu;
 
     NSApp.mainMenu = mainMenu;
@@ -1789,6 +1821,8 @@ static const int kRatioCount = 11;
     _btnDetect.toolTip = TL("⌘I: find the quadrilateral that looks most like a sheet or screen");
     _btnSnap = mkButton(TL("Snap: On"), self, @selector(doSnap:));
     _btnSnap.toolTip = TL("Magnetic corners: a dragged point jumps onto the nearest strong corner (⇧⌘S)");
+    _btnRefine = mkButton(TL("Refine: Off"), self, @selector(doRefine:));
+    _btnRefine.toolTip = TL("Straighten the last degree of skew, then trim the border");
     _btnEnh = mkButton(TL("Cleanup: Original"), self, @selector(doEnhance:));
     _btnEnh.toolTip = TL("Document cleanup: Original, Grayscale, Black & white, Shadow off");
     _btnPdf = mkButton(TL("PDF"), self, @selector(doPdf:));
@@ -1815,7 +1849,8 @@ static const int kRatioCount = 11;
 
     _toolbarItems = [NSMutableArray arrayWithObjects:_btnOpen, _btnPaste, _btnNew, mkSep(),
                                               _ratioLabel, _popup, _wLabel, _fldW, _hLabel, _fldH,
-                                              mkSep(), _btnWarp, _btnDetect, _btnSnap, _btnEnh,
+                                              mkSep(), _btnWarp, _btnDetect, _btnSnap, _btnRefine,
+                                              _btnEnh,
                                               _btnPdf, _btnClear, _btnFit, mkSep(), _btnTheme, nil];
     for (NSView* v in _toolbarItems) [_toolbar addSubview:v];
 
@@ -1906,6 +1941,7 @@ static const int kRatioCount = 11;
 
     [self followSystemTheme];
     [self applySnap];              // restore the magnet before the first click
+    [self applyRefine];            // the geometry mode
     [self applyEnhance];           // and the cleanup mode, which the button carries
     [self layoutAll];
     [_win makeKeyAndOrderFront:nil];
@@ -2018,6 +2054,53 @@ static BOOL systemPrefersDark(void) {
 
 // Document cleanup: remembered between launches, and it changes what the panel shows at
 // once, because the preview runs through the same filter as the file does.
+// Geometry after the warp: Off, Straighten, Straighten + trim. Kept in the same defaults
+// domain as everything else, and applied before the cleanup so the filters see the final page.
+- (int)refineMode {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    const int v = (int)[d integerForKey:@"Refine"];
+    return (v >= 0 && v < QW_REFINE_COUNT) ? v : QW_REFINE_OFF;
+}
+
+- (void)applyRefine {
+    _btnRefine.title = [NSString stringWithFormat:@"%@%@", TL("Refine: "), TL(qwRefineLabel([self refineMode]))];
+    [_debounce invalidate];
+    _debounce = [NSTimer scheduledTimerWithTimeInterval:0.05 target:self
+                                               selector:@selector(refreshPreview)
+                                               userInfo:nil repeats:NO];
+    [self layoutAll];
+}
+
+- (void)doRefine:(id)sender {
+    const int next = ([self refineMode] + 1) % QW_REFINE_COUNT;
+    [NSUserDefaults.standardUserDefaults setInteger:next forKey:@"Refine"];
+    [self applyRefine];
+    [self setStatus:(next == QW_REFINE_OFF
+                         ? TL("Refine off: the page is left exactly where the four corners put it")
+                         : [NSString stringWithFormat:@"%@%@", TL("Refine: "),
+                                                      TL(qwRefineLabel(next))])];
+}
+
+// Which paper the PDF lands on. Fit keeps the scan's own size; A4 and Letter put it on a real
+// sheet with a margin, which is what a printer expects.
+- (int)pdfSize {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    const int v = (int)[d integerForKey:@"PdfSize"];
+    return (v >= 0 && v < QW_PDF_SIZE_COUNT) ? v : QW_PDF_A4;
+}
+
+- (void)menuPdfSize:(NSMenuItem*)item {
+    [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:@"PdfSize"];
+    [self retitle];
+    [self setStatus:[NSString stringWithFormat:@"%@%@", TL("PDF page: "), TL(qwPdfSizeLabel(item.tag))]];
+}
+
+- (void)menuRefine:(NSMenuItem*)item {
+    [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:@"Refine"];
+    [self applyRefine];
+    [self retitle];
+}
+
 - (int)enhMode {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (![d objectForKey:@"Cleanup"]) return QW_ENH_OFF;
@@ -2082,6 +2165,7 @@ static BOOL systemPrefersDark(void) {
         [_canvas getQuad:q];
         Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
         if (!out.ok()) { [self setStatus:TL("PDF export failed")]; return; }
+        qwRefine(out, [self refineMode]);
         qwEnhance(out, [self enhMode]);
         QwPdfPage page;
         page.w = out.w;
@@ -2103,15 +2187,18 @@ static BOOL systemPrefersDark(void) {
         path = [folder stringByAppendingPathComponent:
                            [NSString stringWithFormat:@"%@%d.pdf", name, i]];
     }
+    QwPdfLayout layout;
+    layout.size = [self pdfSize];
+    layout.marginPt = 18;
     std::string err;
-    if (!qwWritePdf(path.fileSystemRepresentation, pages, err)) {
+    if (!qwWritePdfWith(path.fileSystemRepresentation, pages, layout, base.UTF8String, err)) {
         [self setStatus:TL("PDF export failed")];
         return;
     }
     _lastDir = folder;
-    NSString* msg = [NSString stringWithFormat:TL("Saved %s (%d pages, %d dpi)"),
+    NSString* msg = [NSString stringWithFormat:TL("Saved %s (%d pages, %d dpi, %s)"),
                                                path.fileSystemRepresentation,
-                                               (int)pages.size(), 300];
+                                               (int)pages.size(), 300, TL(qwPdfSizeLabel([self pdfSize]))];
     [self setStatus:msg];
     [self showToast:msg];
 }
@@ -2138,6 +2225,7 @@ static BOOL systemPrefersDark(void) {
     _btnClear.title = TL("Clear points");
     _btnFit.title = TL("Fit");
     _btnPdf.title = TL("PDF");
+    _btnRefine.title = [NSString stringWithFormat:@"%@%@", TL("Refine: "), TL(qwRefineLabel([self refineMode]))];
     _chkAuto.title = TL("Auto-detect on load");
     _chkPrev.title = TL("Live preview");
     _ratioLabel.stringValue = TL("Output size");
@@ -2791,7 +2879,8 @@ static BOOL systemPrefersDark(void) {
     Img out = warpByQuad(_prevImg, qs, MAX(2, (int)lround(os.width * s)),
                          MAX(2, (int)lround(os.height * s)));
     if (!out.ok()) return;
-    qwEnhance(out, [self enhMode]);   // the panel shows the page as it will be written
+    qwRefine(out, [self refineMode]);   // straighten and trim first
+    qwEnhance(out, [self enhMode]);     // the panel shows the page as it will be written
     CGImageRef cg = ImgToCGImage(out);
     if (cg) [_preview takeImage:cg];
     _panel.hidden = NO;
@@ -2862,7 +2951,10 @@ static BOOL systemPrefersDark(void) {
     float q[8];
     [_canvas getQuad:q];
     Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
-    if (out.ok()) qwEnhance(out, [self enhMode]);
+    if (out.ok()) {
+        qwRefine(out, [self refineMode]);
+        qwEnhance(out, [self enhMode]);
+    }
     if (!out.ok()) {
         NSAlert* a = [NSAlert new];
         a.messageText = TL("Processing failed");

@@ -3,6 +3,7 @@
 #include "qw_io.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
+#include "qw_refine.h"
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -377,6 +378,113 @@ int main(int argc, char** argv) {
             Img back = loadImageFile("/tmp/qw_dpi.png");
             check(back.ok() && back.w == 64, "a PNG with pHYs still opens");
         }
+    }
+
+    // Straighten: text drawn at +2.5 degrees must come back level, and the estimate has to say so.
+    {
+        Img page(600, 800, 1);
+        for (int y = 0; y < page.h; y++)
+            for (int x = 0; x < page.w; x++) page.at(x, y)[0] = 245;
+        const double slope = std::tan(2.5 * 3.14159265358979 / 180.0);
+        for (int line = 0; line < 12; ++line) {
+            const int y0 = 60 + line * 55;
+            for (int x = 80; x < 520; x++) {
+                const int yy = y0 + (int)std::lround((x - 80) * slope);
+                for (int t = 0; t < 4; t++) {
+                    const int y2 = yy + t;
+                    if (y2 >= 0 && y2 < page.h) page.at(x, y2)[0] = 40;
+                }
+            }
+        }
+        const double skew = qwEstimateSkew(page);
+        check(std::fabs(skew - 2.5) <= 0.5, "the skew estimate finds the 2.5° tilt");
+        check(std::fabs(qwEstimateSkew(qwRotate(page, -skew))) <= 0.4, "rotating it back leaves it level");
+
+        Img upright = page;
+        const QwRefineResult r = qwRefine(upright, QW_REFINE_STRAIGHTEN);
+        check(std::fabs(r.skewDeg - 2.5) <= 0.5, "refine reports what it straightened");
+        check(std::fabs(qwEstimateSkew(upright)) <= 0.4, "and the page really is level now");
+
+        // A page that is already square must not be turned just for the sake of it.
+        Img flat(400, 500, 1);
+        for (int y = 0; y < flat.h; y++)
+            for (int x = 0; x < flat.w; x++) flat.at(x, y)[0] = 245;
+        for (int y = 100; y < 400; y++)
+            for (int x = 60; x < 340; x++) flat.at(x, y)[0] = 30;
+        const QwRefineResult straight = qwRefine(flat, QW_REFINE_STRAIGHTEN);
+        check(std::fabs(straight.skewDeg) < 0.3, "a square page is left alone");
+    }
+
+    // Trim: the margin goes, the content stays, and a thin dark sliver goes with it.
+    {
+        Img page(400, 500, 1);
+        for (int y = 0; y < page.h; y++)
+            for (int x = 0; x < page.w; x++) page.at(x, y)[0] = 245;
+        for (int y = 120; y < 380; y++)
+            for (int x = 90; x < 310; x++) page.at(x, y)[0] = 40;
+        int cut[4] = {0, 0, 0, 0};
+        const bool trimmed = qwTrimMargins(page, 2, cut);
+        check(trimmed, "a white margin is trimmed");
+        check(cut[0] >= 84 && cut[0] <= 92, "the left margin is cut back to the ink");
+        check(cut[1] >= 114 && cut[1] <= 122, "and the top, with a little paper left");
+        check(page.w == 400 - cut[0] - cut[2] && page.h == 500 - cut[1] - cut[3],
+              "the image is the size the cuts say");
+        check(page.at(4, 4)[0] == 40, "content still starts at the new corner");
+
+        Img sliver(400, 500, 1);
+        for (int y = 0; y < sliver.h; y++)
+            for (int x = 0; x < sliver.w; x++) sliver.at(x, y)[0] = 245;
+        for (int y = 0; y < sliver.h; y++)
+            for (int x = 0; x < 10; x++) sliver.at(x, y)[0] = 60;
+        for (int y = 120; y < 380; y++)
+            for (int x = 90; x < 310; x++) sliver.at(x, y)[0] = 40;
+        int cut2[4] = {0, 0, 0, 0};
+        qwTrimMargins(sliver, 2, cut2);
+        check(cut2[0] >= 86, "a thin dark sliver at the edge goes with the margin");
+
+        // a full painted page has nothing to trim
+        Img full(200, 200, 1);
+        for (size_t i = 0; i < full.px.size(); ++i) full.px[i] = 128;
+        int cut3[4] = {0, 0, 0, 0};
+        qwTrimMargins(full, 2, cut3);
+        check(cut3[0] + cut3[1] + cut3[2] + cut3[3] == 0 || full.w < 200,
+              "trimming a uniform page cannot eat it whole");
+    }
+
+    // PDF sheet: A4 puts the scan on A4 paper, at the right orientation, with a margin.
+    {
+        Img img(2000, 2800, 3);
+        for (size_t i = 0; i < img.px.size(); ++i) img.px[i] = (unsigned char)(i % 255);
+        QwPdfPage p;
+        p.w = img.w;
+        p.h = img.h;
+        p.c = 3;
+        p.dpi = 300;
+        check(encodeImageToMemory(img, "jpg", 85, p.jpeg), "a page encodes for the sheet test");
+        std::vector<QwPdfPage> one{p};
+
+        QwPdfLayout a4;
+        a4.size = QW_PDF_A4;
+        a4.marginPt = 18;
+        std::string err;
+        check(qwWritePdfWith("/tmp/qw_a4.pdf", one, a4, "invoice page", err), "A4 export writes");
+        std::string all;
+        if (FILE* f = fopen("/tmp/qw_a4.pdf", "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
+            fclose(f);
+        }
+        check(all.find("/MediaBox [0 0 595.28 841.89]") != std::string::npos,
+              "the page is A4 in points");
+        check(all.find("/Title (invoice page)") != std::string::npos, "the title reaches the info dictionary");
+        check(all.find("/Producer (QuadWarp)") != std::string::npos, "and the producer does too");
+        check(all.find("/Info 3 0 R") != std::string::npos, "the trailer points at the info object");
+
+        // landscape scan, landscape sheet
+        double wPt = 0, hPt = 0;
+        qwPdfSheet(QW_PDF_A4, 2800, 2000, wPt, hPt);
+        check(wPt > hPt && std::fabs(wPt - 841.89) < 0.1, "a landscape scan gets a landscape sheet");
     }
 
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);

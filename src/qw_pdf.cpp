@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -17,7 +19,23 @@ std::string fnum(double v, int decimals) {
 
 }  // namespace
 
-bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::string& err) {
+const char* qwPdfSizeLabel(int size) {
+    switch (size) {
+        case QW_PDF_A4: return "A4";
+        case QW_PDF_LETTER: return "Letter";
+        default: return "Fit the scan";
+    }
+}
+
+void qwPdfSheet(int size, int imgW, int imgH, double& wPt, double& hPt) {
+    if (size == QW_PDF_A4) { wPt = 595.276; hPt = 841.890; }
+    else if (size == QW_PDF_LETTER) { wPt = 612.0; hPt = 792.0; }
+    else { wPt = 0; hPt = 0; return; }
+    if (imgW > imgH && wPt < hPt) std::swap(wPt, hPt);   // landscape scan, landscape sheet
+}
+
+bool qwWritePdfWith(const char* path, const std::vector<QwPdfPage>& pages, const QwPdfLayout& layout,
+                    const char* title, std::string& err) {
     err.clear();
     if (!path || !*path) { err = "no file name"; return false; }
     if (pages.empty()) { err = "no pages"; return false; }
@@ -28,9 +46,10 @@ bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::stri
     std::ofstream f(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
     if (!f) { err = "cannot write file"; return false; }
 
-    // Object plan: 1 catalog, 2 page tree, then five per page (page, image, content).
+    // 1 catalog, 2 page tree, 3 info, then five per page (page, image, content).
     const int n = (int)pages.size();
-    std::vector<long> offset((size_t)(3 + n * 3 + 1), 0);
+    const int firstPage = 4;
+    std::vector<long> offset((size_t)(firstPage + n * 3 + 2), 0);
     std::string body;
     body.reserve(1 << 16);
 
@@ -45,16 +64,63 @@ bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::stri
     body += "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
 
     std::string kids;
-    for (int i = 0; i < n; ++i) kids += std::to_string(3 + i * 3) + " 0 R ";
+    for (int i = 0; i < n; ++i) kids += std::to_string(firstPage + i * 3) + " 0 R ";
     objStart(2);
     body += "<< /Type /Pages /Count " + std::to_string(n) + " /Kids [" + kids + "] >>\nendobj\n";
 
+    // Document info: a reader shows the title, and "who made this" is worth being honest about.
+    {
+        auto pdfString = [](const std::string& in) {
+            std::string out = "(";
+            for (unsigned char c : in) {
+                if (c == '(' || c == ')' || c == '\\') out += '\\';
+                if (c < 32 || c > 126) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof buf, "\\%03o", c);
+                    out += buf;
+                } else {
+                    out += (char)c;
+                }
+            }
+            return out + ")";
+        };
+        time_t now = time(nullptr);
+        struct tm tmv;
+#ifdef _WIN32
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        char date[32];
+        std::snprintf(date, sizeof date, "D:%04d%02d%02d%02d%02d%02d",
+                      tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min,
+                      tmv.tm_sec);
+        objStart(3);
+        body += "<< /Title " + pdfString(title && *title ? title : "QuadWarp scan") +
+                " /Producer (QuadWarp) /Creator (QuadWarp) /CreationDate (" + date + ") >>\nendobj\n";
+    }
+
     for (int i = 0; i < n; ++i) {
         const QwPdfPage& p = pages[(size_t)i];
-        const int pageId = 3 + i * 3, imgId = pageId + 1, cntId = pageId + 2;
+        const int pageId = firstPage + i * 3, imgId = pageId + 1, cntId = pageId + 2;
         const int dpi = p.dpi > 0 ? p.dpi : 300;
-        const double wPt = (double)p.w * 72.0 / dpi;
-        const double hPt = (double)p.h * 72.0 / dpi;
+        double wPt = (double)p.w * 72.0 / dpi;
+        double hPt = (double)p.h * 72.0 / dpi;
+        double imgW = wPt, imgH = hPt, imgX = 0, imgY = 0;
+
+        if (layout.size == QW_PDF_A4 || layout.size == QW_PDF_LETTER) {
+            double sheetW, sheetH;
+            qwPdfSheet(layout.size, p.w, p.h, sheetW, sheetH);
+            const double m = layout.marginPt > 0 ? layout.marginPt : 0;
+            const double availW = std::max(1.0, sheetW - 2 * m), availH = std::max(1.0, sheetH - 2 * m);
+            const double k = std::min(availW / wPt, availH / hPt);   // fill the sheet, keep the ratio
+            imgW = wPt * k;
+            imgH = hPt * k;
+            imgX = (sheetW - imgW) * 0.5;
+            imgY = (sheetH - imgH) * 0.5;
+            wPt = sheetW;
+            hPt = sheetH;
+        }
 
         objStart(pageId);
         body += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + fnum(wPt, 2) + " " + fnum(hPt, 2) +
@@ -70,14 +136,15 @@ bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::stri
         body.append((const char*)p.jpeg.data(), p.jpeg.size());
         body += "\nendstream\nendobj\n";
 
-        const std::string content = "q " + fnum(wPt, 2) + " 0 0 " + fnum(hPt, 2) + " 0 0 cm /Im0 Do Q\n";
+        const std::string content = "q " + fnum(imgW, 2) + " 0 0 " + fnum(imgH, 2) + " " +
+                                    fnum(imgX, 2) + " " + fnum(imgY, 2) + " cm /Im0 Do Q\n";
         objStart(cntId);
         body += "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content +
                 "endstream\nendobj\n";
     }
 
     const long xrefAt = (long)body.size();
-    const int total = 3 + n * 3;   // highest object id + 1
+    const int total = firstPage + n * 3;   // highest object id + 1
     body += "xref\n0 " + std::to_string(total) + "\n";
     body += "0000000000 65535 f \n";
     for (int id = 1; id < total; ++id) {
@@ -85,11 +152,16 @@ bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::stri
         std::snprintf(line, sizeof line, "%010ld 00000 n \n", offset[(size_t)id]);
         body += line;
     }
-    body += "trailer\n<< /Size " + std::to_string(total) + " /Root 1 0 R >>\nstartxref\n" +
+    body += "trailer\n<< /Size " + std::to_string(total) + " /Root 1 0 R /Info 3 0 R >>\nstartxref\n" +
             std::to_string(xrefAt) + "\n%%EOF\n";
 
     f.write(body.data(), (std::streamsize)body.size());
     f.close();
     if (!f) { err = "write failed"; return false; }
     return true;
+}
+
+bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::string& err) {
+    QwPdfLayout fit;   // the historical behaviour: the page is the scan
+    return qwWritePdfWith(path, pages, fit, "", err);
 }

@@ -314,6 +314,11 @@ int main(int argc, char** argv) {
         const int after = std::abs((int)flat.at(20, 20)[0] - (int)flat.at(220, 20)[0]);
         check(before > 50 && after < 25, "shadow off flattens the lamp gradient");
 
+        // The blur must be wider than the ink, not the other way round: a blur narrower than
+        // the black bar would take the bar for background and delete it.
+        check((int)flat.at(20, 80)[0] + 40 < (int)flat.at(20, 20)[0],
+              "shadow off keeps the ink darker than the paper");
+
         Img untouched = col;
         qwEnhance(untouched, QW_ENH_OFF);
         check(untouched.px == col.px, "Original leaves the pixels alone");

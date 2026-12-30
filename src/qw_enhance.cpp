@@ -125,10 +125,11 @@ Img boxBlur(const Img& src, int radius) {
             for (int x = 0; x < src.w; ++x) {
                 const int x0 = std::max(0, x - radius), x1 = std::min(src.w, x + radius + 1);
                 const double n = (double)(x1 - x0) * (double)(y1 - y0);
-                d[(size_t)x * src.c + ch] = clamp8(t[(size_t)y1 * (src.w + 1) + x1] -
-                                                   t[(size_t)y0 * (src.w + 1) + x1] -
-                                                   t[(size_t)y1 * (src.w + 1) + x0] +
-                                                   t[(size_t)y0 * (src.w + 1) + x0]) / n;
+                const double sum = t[(size_t)y1 * (src.w + 1) + x1] -
+                                   t[(size_t)y0 * (src.w + 1) + x1] -
+                                   t[(size_t)y1 * (src.w + 1) + x0] +
+                                   t[(size_t)y0 * (src.w + 1) + x0];
+                d[(size_t)x * src.c + ch] = clamp8(sum / n);
             }
         }
     }
@@ -168,7 +169,10 @@ void qwEnhance(Img& img, int mode) {
         case QW_ENH_SHADOW: {
             // Background = a heavily blurred copy. Dividing by it removes the lamp gradient
             // and the vignetting; the type survives because it is small compared to the blur.
-            const int r = std::max(6, std::max(img.w, img.h) / 16);
+            // The radius has to be bigger than anything that is meant to survive: a blur
+            // narrower than a stamp or a thick rule treats it as background and erases it.
+            // An eighth of the long edge still follows a lamp gradient smoothly.
+            const int r = std::max(12, std::max(img.w, img.h) / 8);
             const Img bg = boxBlur(img, r);
             const int n = img.w * img.h * img.c;
             for (int i = 0; i < n; ++i) {

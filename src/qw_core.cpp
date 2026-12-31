@@ -50,6 +50,37 @@ void orderPoints(const float in[8], float out[8]) {
     }
 }
 
+void orderHandles(const float quadIn[8], const float midsIn[8], float quadOut[8], float midsOut[8]) {
+    // The same ordering orderPoints uses, written out again so the permutation is visible:
+    // sort by polar angle around the centre, then start at the top-left-most point.
+    Pt p[4];
+    for (int i = 0; i < 4; i++) { p[i].x = quadIn[i * 2]; p[i].y = quadIn[i * 2 + 1]; }
+    float cx = 0, cy = 0;
+    for (int i = 0; i < 4; i++) { cx += p[i].x; cy += p[i].y; }
+    cx /= 4; cy /= 4;
+
+    int idx[4] = {0, 1, 2, 3};
+    float ang[4];
+    for (int i = 0; i < 4; i++) ang[i] = atan2f(p[i].y - cy, p[i].x - cx);
+    std::sort(idx, idx + 4, [&](int a, int b) { return ang[a] < ang[b]; });
+
+    int start = 0;
+    float best = 1e30f;
+    for (int i = 0; i < 4; i++) {
+        const float v = p[idx[i]].x + p[idx[i]].y;
+        if (v < best) { best = v; start = i; }
+    }
+    // The sort is a cyclic walk, never a reversal, so a bend point belongs to the corner it
+    // starts from: order stays (perm[k], perm[k+1]).
+    for (int i = 0; i < 4; i++) {
+        const int from = idx[(start + i) % 4];
+        quadOut[i * 2] = quadIn[from * 2];
+        quadOut[i * 2 + 1] = quadIn[from * 2 + 1];
+        midsOut[i * 2] = midsIn[from * 2];
+        midsOut[i * 2 + 1] = midsIn[from * 2 + 1];
+    }
+}
+
 void autoSize(const float quad[8], int& outW, int& outH) {
     float q[8];
     orderPoints(quad, q);
@@ -240,6 +271,76 @@ Img warpByQuad(const Img& src, const float quad[8], int outW, int outH) {
             if (fabs(den) < 1e-12) den = 1e-12;
             double sx = (Hm[0] * i + Hm[1] * j + Hm[2]) / den;
             double sy = (Hm[3] * i + Hm[4] * j + Hm[5]) / den;
+            unsigned char* o = mid.at(i, j);
+            if (cubic)
+                sampleBicubic(src, (float)sx, (float)sy, o);
+            else
+                sampleBilinear(src, (float)sx, (float)sy, o);
+        }
+    }
+    if (W != outW || H != outH) return resizeArea(mid, outW, outH);
+    return mid;
+}
+
+// ---------------------------------------------------------------- eight handles
+
+Img warpByMesh(const Img& src, const float quadIn[8], const float midsIn[8], int outW, int outH) {
+    if (!src.ok()) return Img();
+    outW = std::max(1, outW);
+    outH = std::max(1, outH);
+
+    float q[8], m[8];
+    orderHandles(quadIn, midsIn, q, m);
+    Pt tl{q[0], q[1]}, tr{q[2], q[3]}, br{q[4], q[5]}, bl{q[6], q[7]};
+    auto d = [](Pt a, Pt b) { return sqrtf((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); };
+    float sw = std::max(d(tr, tl), d(br, bl));
+    float sh = std::max(d(bl, tl), d(br, tr));
+
+    // 3x3 grid of positions, row by row: corners, edge bend points, and a centre that makes
+    // the four cells sit on one surface (Coons' centre: half the four edge points, minus a
+    // quarter of the four corners).
+    Pt g[3][3];
+    g[0][0] = tl;
+    g[0][1] = Pt{m[0], m[1]};     // top edge
+    g[0][2] = tr;
+    g[1][0] = Pt{m[6], m[7]};     // left edge
+    g[1][2] = Pt{m[2], m[3]};     // right edge
+    g[2][0] = bl;
+    g[2][1] = Pt{m[4], m[5]};     // bottom edge
+    g[2][2] = br;
+    g[1][1] = Pt{0.5f * (g[0][1].x + g[2][1].x + g[1][0].x + g[1][2].x) -
+                     0.25f * (tl.x + tr.x + br.x + bl.x),
+                 0.5f * (g[0][1].y + g[2][1].y + g[1][0].y + g[1][2].y) -
+                     0.25f * (tl.y + tr.y + br.y + bl.y)};
+
+    float k = std::min(4.f, std::max(1.f, std::min(sw / (float)outW, sh / (float)outH)));
+    int W = (int)lroundf(outW * k), H = (int)lroundf(outH * k);
+    if ((double)W * H > 60e6) {
+        double f = sqrt(60e6 / ((double)W * H));
+        W = std::max(1, (int)(W * f));
+        H = std::max(1, (int)(H * f));
+    }
+
+    const double magnify = sqrt(((double)sw * sh) / ((double)outW * outH));
+    const bool cubic = (k < 1.001f) && (magnify > 1.6);
+
+    Img mid(W, H, src.c);
+    for (int j = 0; j < H; j++) {
+        const double v = (H > 1) ? (double)j / (H - 1) : 0.5;
+        const int j0 = v < 0.5 ? 0 : 1;
+        const double t = v * 2.0 - j0;            // 0..1 inside the row of cells
+        for (int i = 0; i < W; i++) {
+            const double u = (W > 1) ? (double)i / (W - 1) : 0.5;
+            const int i0 = u < 0.5 ? 0 : 1;
+            const double s = u * 2.0 - i0;
+
+            const Pt& a = g[j0][i0];
+            const Pt& b = g[j0][i0 + 1];
+            const Pt& c = g[j0 + 1][i0 + 1];
+            const Pt& e = g[j0 + 1][i0];
+            const double sx = (1 - s) * (1 - t) * a.x + s * (1 - t) * b.x + s * t * c.x + (1 - s) * t * e.x;
+            const double sy = (1 - s) * (1 - t) * a.y + s * (1 - t) * b.y + s * t * c.y + (1 - s) * t * e.y;
+
             unsigned char* o = mid.at(i, j);
             if (cubic)
                 sampleBicubic(src, (float)sx, (float)sy, o);

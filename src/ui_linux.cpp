@@ -390,6 +390,7 @@ int mapKey(KeySym ks) {
         case XK_i: case XK_I: return QW_KEY_I;
         case XK_z: case XK_Z: return QW_KEY_Z;
         case XK_q: case XK_Q: return QW_KEY_Q;
+        case XK_m: case XK_M: return QW_KEY_M;
         case XK_Left: return QW_KEY_LEFT;
         case XK_Right: return QW_KEY_RIGHT;
         case XK_Up: return QW_KEY_UP;

@@ -176,6 +176,43 @@ in the model's key map, which all three front ends already forward; macOS also h
 Only JPEG responds, so the status line only mentions the preset when the file it just wrote was
 JPEG: `Saved … · 1.2 MB · Balanced`.
 
+## The mesh
+
+`include/qw_core.h`, `src/qw_core.cpp`. The warp has two entry points, and they share every line
+except where the source coordinate comes from:
+
+- `warpByQuad(src, quad, outW, outH)` — one homography, corners only. Unchanged since 1.2.
+- `warpByMesh(src, quad, mids, outW, outH)` — a 3×3 grid of control points: `g[0][*]` is TL, the
+  top midpoint, TR; `g[1][0]` and `g[1][2]` are the left and right midpoints; `g[2][*]` is BL, the
+  bottom midpoint, BR. The centre point is not a handle — it comes from Coons' formula,
+  `0.5·(sum of the four edge midpoints) − 0.25·(sum of the four corners)`, which is the value that
+  makes the four cells meet smoothly there.
+
+Each cell is a **bilinear** map from its unit square to the quadrilateral it spans, and the inverse
+is a 2×2 Newton solve (three iterations, seeded with the affine guess). Output-to-grid uses the
+forward map; grid-to-source is where the sample comes from. Pixels are collected with the same 4×4
+supersample grid and `resizeArea()` downscale, the same 60 000 000-pixel guard and the same
+`sampleBicubic()` / `sampleBilinear()` split as `warpByQuad()`, so sharpness and cost do not depend
+on which entry point was taken.
+
+Why not one homography per cell: two adjacent projective maps disagree about where the points on
+their shared edge go, so the shared edge shows up as a one-pixel double line in every export. A
+bilinear cell reproduces its edge exactly, and two cells that share an edge agree on it point for
+point — the seam cannot exist. The price is that the edge between two handles is a straight line, so
+a large pull reads as a crease. For the intended use (following a lens curve, a folded corner) the
+displacement is small and the crease is invisible.
+
+`orderHandles(quadIn, midsIn, quadOut, midsOut)` sorts the corners with exactly the same rule as
+`orderPoints()` — angle, then the top-left-most point as the start of the ring — and carries the
+midpoints through the same permutation. It is a cyclic shift, never a reversal, which is why the
+midpoint that was on the top edge stays the top edge's midpoint.
+
+Bends are stored in the model as `QwPt _midOff[4]`, an **offset from the edge's own midpoint**
+rather than an absolute position, so moving a corner drags its bends along at the same fraction of
+the edge. `anyMidMoved()` is the switch that keeps the old path for every document that has no
+bends: preview and export call `warpByQuad()` unless a bend is actually displaced, which is what
+makes 1.7.4 pixel-identical to 1.7.3 on untouched pages.
+
 ## Refine
 
 `include/qw_refine.h`, `src/qw_refine.cpp`. Runs after `warpByQuad()` and before `qwEnhance()`,
@@ -296,6 +333,7 @@ so a second run does not begin with the handle somewhere else.
 | `QW_TIMING=1` | Print the launch timing |
 | `QW_SHOT=path.png` | Render the main window to a PNG, then exit |
 | `QW_SHOT_RESULT=path.png` | Also render the result window |
+| `QW_SHOT_BEND=edge,dx,dy` | Bend one edge (image pixels) before `QW_SHOT` captures, so a mesh screenshot needs nobody at the keyboard |
 | `QW_SELFTEST=1` | Run the UI self-test |
 
 Detection can also be run on its own from the command line:

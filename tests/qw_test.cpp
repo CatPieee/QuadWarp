@@ -487,6 +487,80 @@ int main(int argc, char** argv) {
         check(wPt > hPt && std::fabs(wPt - 841.89) < 0.1, "a landscape scan gets a landscape sheet");
     }
 
+    // Eight handles: the surface passes through every handle, straight bend points give the
+    // plain square-up back, and the corners can be clicked in any order.
+    {
+        // A source that encodes its own coordinates: R = x / 4, G = y / 4. Whatever the warp
+        // samples, the pixel says where it came from.
+        Img src(800, 600, 3);
+        for (int y = 0; y < src.h; ++y)
+            for (int x = 0; x < src.w; ++x) {
+                unsigned char* px = src.at(x, y);
+                px[0] = (unsigned char)(x / 4);
+                px[1] = (unsigned char)(y / 4);
+                px[2] = 0;
+            }
+        float quad[8] = {100, 80, 700, 60, 720, 520, 90, 540};
+        float mids[8];
+        for (int e = 0; e < 4; ++e) {
+            const int n = (e + 1) % 4;
+            mids[e * 2] = 0.5f * (quad[e * 2] + quad[n * 2]);
+            mids[e * 2 + 1] = 0.5f * (quad[e * 2 + 1] + quad[n * 2 + 1]);
+        }
+
+        // straight bend points: the mesh is the square-up again, to within the difference
+        // between a bilinear patch and one projective map over the same quad
+        Img plain = warpByQuad(src, quad, 300, 200);
+        Img straight = warpByMesh(src, quad, mids, 300, 200);
+        int worst = 0;
+        if (plain.ok() && straight.ok()) {
+            for (size_t i = 0; i < plain.px.size(); ++i)
+                worst = std::max(worst, std::abs((int)plain.px[i] - (int)straight.px[i]));
+        }
+        check(plain.ok() && straight.ok(), "both warps produce an image");
+        check(worst <= 6, "straight bend points come out the same as the plain square-up");
+
+        // bend the top edge up by 60 px: the middle of the output's top row has to come from
+        // that exact point, so the green channel reads (mid.y) / 4
+        float bent[8];
+        for (int i = 0; i < 8; ++i) bent[i] = mids[i];
+        bent[1] -= 60.f;
+        Img m = warpByMesh(src, quad, bent, 300, 200);
+        bool sampleOk = false;
+        int sampledY = -1;
+        if (m.ok()) {
+            const unsigned char* px = m.at(150, 0);
+            sampledY = px[1] * 4;
+            sampleOk = std::abs(sampledY - (int)bent[1]) <= 6;
+        }
+        check(sampleOk, "the bent edge really is where the handle says it is");
+
+        // and the bend has to change something: same handles, one moved, different picture
+        bool differs = false;
+        if (m.ok() && straight.ok()) {
+            for (size_t i = 0; i < m.px.size() && !differs; ++i)
+                differs = m.px[i] != straight.px[i];
+        }
+        check(differs, "bending an edge changes the result");
+
+        // corners clicked in a shuffled order keep their own bend points
+        float shuffled[8] = {quad[4], quad[5], quad[0], quad[1], quad[6], quad[7], quad[2], quad[3]};
+        float shuffledMids[8] = {mids[4], mids[5], mids[0], mids[1], mids[6], mids[7], mids[2], mids[3]};
+        float qo[8], mo[8], ref[8];
+        orderHandles(shuffled, shuffledMids, qo, mo);
+        orderPoints(shuffled, ref);
+        bool sameCorners = true, midsFollow = true;
+        for (int i = 0; i < 8; ++i) sameCorners = sameCorners && qo[i] == ref[i];
+        for (int e = 0; e < 4; ++e) {
+            const int n = (e + 1) % 4;
+            midsFollow = midsFollow &&
+                         std::fabs(mo[e * 2] - 0.5f * (qo[e * 2] + qo[n * 2])) < 0.001f &&
+                         std::fabs(mo[e * 2 + 1] - 0.5f * (qo[e * 2 + 1] + qo[n * 2 + 1])) < 0.001f;
+        }
+        check(sameCorners, "orderHandles orders the corners like orderPoints");
+        check(midsFollow, "and each bend point stays on its own edge");
+    }
+
     // PDF text strings: ASCII stays readable, everything else becomes UTF-16BE, which is the
     // only form a reader decodes on its own. A file name dropped in raw used to read as mojibake.
     {

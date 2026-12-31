@@ -15,6 +15,16 @@ namespace {
 struct Entry { const char* en; const char* zh; };
 
 const Entry kTable[] = {
+    // ---- eight handles ----
+    {"Edge bent a pixel at a time", "弯边按像素微调"},
+    {"Nudged a pixel at a time", "微调了一像素"},
+    {"Edges straight again", "四条边都恢复了直线"},
+    {"Edge straight again", "这条边已经拉直"},
+    {"No bent edges to straighten", "没有弯掉的边可以拉直"},
+    {"Put the edges back straight", "把四条边拉直"},
+    {"Bend points: drag the small ring on an edge to follow a curve instead of a straight line",
+     "边中点：拖边上的小圈，让这条边跟着页面的弯曲走，而不是走直线"},
+
     // ---- toolbar / common buttons ----
     {"Open", "打开"},
     {"Paste", "粘贴"},

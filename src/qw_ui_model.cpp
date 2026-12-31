@@ -178,7 +178,89 @@ int QwUi::hitPoint(float sx, float sy) const {
         float px = ox + _pts[i].x * s, py = oy + _pts[i].y * s;
         if (std::hypot(px - sx, py - sy) <= 11.f) return i;
     }
+    // Bend points have a smaller grip and are checked second, so a corner sitting on top of
+    // one of them still wins the click.
+    if (_pts.size() == 4) {
+        for (int e = 0; e < 4; ++e) {
+            QwPt m;
+            midPoint(e, m);
+            float px = ox + m.x * s, py = oy + m.y * s;
+            if (std::hypot(px - sx, py - sy) <= 8.f) return 4 + e;
+        }
+    }
     return -1;
+}
+
+// ---------------------------------------------------------------- eight handles
+
+void QwUi::midPoint(int edge, QwPt& out) const {
+    out = QwPt();
+    if (_pts.size() != 4 || edge < 0 || edge > 3) return;
+    const QwPt& a = _pts[(size_t)edge];
+    const QwPt& b = _pts[(size_t)((edge + 1) % 4)];
+    out.x = 0.5f * (a.x + b.x) + _midOff[edge].x;
+    out.y = 0.5f * (a.y + b.y) + _midOff[edge].y;
+}
+
+QwPt QwUi::handleAt(int i) const {
+    if (i < 0 || i >= 8 || _pts.size() != 4) return QwPt();
+    if (i < 4) return _pts[(size_t)i];
+    QwPt p;
+    midPoint(i - 4, p);
+    return p;
+}
+
+bool QwUi::midMoved(int edge) const {
+    return edge >= 0 && edge < 4 && (_midOff[edge].x != 0.f || _midOff[edge].y != 0.f);
+}
+
+bool QwUi::anyMidMoved() const {
+    for (int e = 0; e < 4; ++e)
+        if (midMoved(e)) return true;
+    return false;
+}
+
+void QwUi::resetMids() {
+    for (int e = 0; e < 4; ++e) _midOff[e] = QwPt();
+    _dirty = true;
+    schedulePreview();
+}
+
+bool QwUi::mesh(float q[8], float m[8]) const {
+    if (!quad(q)) return false;
+    for (int e = 0; e < 4; ++e) {
+        QwPt p;
+        midPoint(e, p);
+        m[e * 2] = p.x;
+        m[e * 2 + 1] = p.y;
+    }
+    return true;
+}
+
+void QwUi::setHandle(int i, float ix, float iy) {
+    if (_pts.size() != 4 || i < 0 || i >= 8) return;
+    QwPt p{ix, iy};
+    clampPoint(p);
+    if (i < 4) {
+        _pts[(size_t)i] = p;
+    } else {
+        const int edge = i - 4;
+        const QwPt& a = _pts[(size_t)edge];
+        const QwPt& b = _pts[(size_t)((edge + 1) % 4)];
+        const float mx = 0.5f * (a.x + b.x), my = 0.5f * (a.y + b.y);
+        _midOff[edge].x = p.x - mx;
+        _midOff[edge].y = p.y - my;
+    }
+    _dirty = true;
+    if (_pts.size() == 4) {
+        int ow, oh;
+        outSize(ow, oh);
+        char msg[256];
+        snprintf(msg, sizeof msg, T("Four corners ready, output %d × %d. Press Enter or click Warp."),
+                 ow, oh);
+        setStatus(msg);
+    }
+    schedulePreview();
 }
 
 void QwUi::clampPoint(QwPt& p) const {
@@ -383,6 +465,7 @@ void QwUi::newTask() {
     _prevSrc = Img();
     _prev = Img();
     _pts.clear();
+    for (int e = 0; e < 4; ++e) _midOff[e] = QwPt();
     _path.clear();
     _outBase.clear();
     _sel = _drag = -1;
@@ -394,14 +477,25 @@ void QwUi::newTask() {
 }
 
 void QwUi::pushUndo() {
+    std::array<QwPt, 4> m;
+    for (int e = 0; e < 4; ++e) m[(size_t)e] = _midOff[e];
     _undo.push_back(_pts);
-    if (_undo.size() > 64) _undo.erase(_undo.begin());
+    _undoMid.push_back(m);
+    if (_undo.size() > 64) {
+        _undo.erase(_undo.begin());
+        _undoMid.erase(_undoMid.begin());
+    }
 }
 
 bool QwUi::undo() {
     if (_undo.empty()) { setStatus(T("Nothing to undo")); return false; }
     _pts = _undo.back();
     _undo.pop_back();
+    if (!_undoMid.empty()) {
+        const std::array<QwPt, 4> m = _undoMid.back();
+        _undoMid.pop_back();
+        for (int e = 0; e < 4; ++e) _midOff[e] = m[(size_t)e];
+    }
     _sel = -1;
     pointsChanged();
     setStatus(T("Undone"));
@@ -542,6 +636,7 @@ void QwUi::detect() {
         return;
     }
     _pts.clear();
+    for (int e = 0; e < 4; ++e) _midOff[e] = QwPt();   // detection gives straight edges
     for (int i = 0; i < 4; ++i) {
         QwPt p{q[i * 2], q[i * 2 + 1]};
         clampPoint(p);
@@ -623,8 +718,18 @@ void QwUi::refreshPreview() {
     float qs[8];
     for (int i = 0; i < 8; ++i) qs[i] = o[i] * k;
 
-    Img out = warpByQuad(_prevSrc, qs, std::max(2, (int)std::lround(ow * s)),
+    Img out;
+    if (anyMidMoved()) {
+        float m[8];
+        mesh(q, m);
+        float ms[8];
+        for (int i = 0; i < 8; ++i) ms[i] = m[i] * k;
+        out = warpByMesh(_prevSrc, q, ms, std::max(2, (int)std::lround(ow * s)),
                          std::max(2, (int)std::lround(oh * s)));
+    } else {
+        out = warpByQuad(_prevSrc, qs, std::max(2, (int)std::lround(ow * s)),
+                         std::max(2, (int)std::lround(oh * s)));
+    }
     qwRefine(out, _refine);   // straighten and trim first: the filters see the final page
     qwEnhance(out, _enh);     // what the panel shows is what gets written
     if (!out.ok()) { _hasPrev = false; return; }
@@ -657,7 +762,14 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     quad(q);
     orderPoints(q, o);
 
-    Img out = warpByQuad(_src, o, ow, oh);
+    Img out;
+    if (anyMidMoved()) {
+        float m[8];
+        mesh(q, m);
+        out = warpByMesh(_src, q, m, ow, oh);
+    } else {
+        out = warpByQuad(_src, o, ow, oh);
+    }
     if (!out.ok()) { err = T("Warp failed"); return false; }
     const QwRefineResult refined = qwRefine(out, _refine);
     qwEnhance(out, _enh);
@@ -1032,6 +1144,14 @@ void QwUi::mouseDrag(float x, float y, bool cmd) {
         _dragX = x;
         _dragY = y;
         _dirty = true;
+        return;
+    }
+    if (_drag >= 4 && _drag < 8) {          // a bend point: it bends the edge, nothing else
+        QwPt raw;
+        screenToImg(x, y, raw.x, raw.y);
+        setHandle(_drag, raw.x, raw.y);
+        _dragX = x;
+        _dragY = y;
         return;
     }
     if (_drag >= 0 && _drag < (int)_pts.size()) {
@@ -1480,6 +1600,16 @@ void QwUi::key(int code, bool shift) {
             break;
         case QW_KEY_BACKSPACE:
         case QW_KEY_DELETE:
+            if (_sel >= 4 && _sel < 8 && _pts.size() == 4) {
+                if (midMoved(_sel - 4)) {
+                    pushUndo();
+                    _midOff[_sel - 4] = QwPt();
+                    setStatus(T("Edge straight again"));
+                    _dirty = true;
+                    schedulePreview();
+                }
+                break;
+            }
             if (_sel >= 0 && _sel < (int)_pts.size()) {
                 _pts.erase(_pts.begin() + _sel);
                 _sel = -1;
@@ -1499,6 +1629,15 @@ void QwUi::key(int code, bool shift) {
         case QW_KEY_I: detect(); break;
         case QW_KEY_Z: undo(); break;
         case QW_KEY_Q: cycleQuality(); break;
+        case QW_KEY_M:
+            if (_pts.size() == 4 && anyMidMoved()) {
+                pushUndo();
+                resetMids();
+                setStatus(T("Edges straight again"));
+            } else {
+                setStatus(T("No bent edges to straighten"));
+            }
+            break;
         case QW_KEY_LEFT:  nudgePoint(-1, 0, shift ? 10 : 1); break;
         case QW_KEY_RIGHT: nudgePoint(+1, 0, shift ? 10 : 1); break;
         case QW_KEY_UP:    nudgePoint(0, -1, shift ? 10 : 1); break;
@@ -1510,6 +1649,13 @@ void QwUi::key(int code, bool shift) {
 // Arrow keys move the selected corner by single pixels, which is how the last
 // half pixel before Enter gets set.
 bool QwUi::nudgePoint(int dx, int dy, int step) {
+    if (_src.ok() && _sel >= 0 && _sel < 8 && _pts.size() == 4) {
+        pushUndo();
+        const QwPt p = handleAt(_sel);
+        setHandle(_sel, p.x + (float)dx * step, p.y + (float)dy * step);
+        setStatus(_sel >= 4 ? T("Edge bent a pixel at a time") : T("Nudged a pixel at a time"));
+        return true;
+    }
     if (_sel < 0 || _sel >= (int)_pts.size() || !_src.ok()) return false;
     pushUndo();
     QwPt p = _pts[_sel];
@@ -1559,20 +1705,37 @@ void QwUi::build(std::vector<QwCmd>& out) {
         c2.h = _src.h * s;
         out.push_back(c2);
 
-        // quad edges
-        for (size_t i = 0; i + 1 < _pts.size(); ++i) {
-            float x1, y1, x2, y2;
-            imgToScreen(_pts[i].x, _pts[i].y, x1, y1);
-            imgToScreen(_pts[i + 1].x, _pts[i + 1].y, x2, y2);
+        // The outline follows the edges: two segments through the bend point when an edge is
+        // bent, one straight segment when it is not.
+        auto edgeLine = [&](float x1, float y1, float x2, float y2) {
             QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
             ln.color = C().accent; ln.r = 1.6f; out.push_back(ln);
-        }
+        };
         if (_pts.size() == 4) {
-            float x1, y1, x2, y2;
-            imgToScreen(_pts[3].x, _pts[3].y, x1, y1);
-            imgToScreen(_pts[0].x, _pts[0].y, x2, y2);
-            QwCmd ln; ln.kind = QW_LINE; ln.x = x1; ln.y = y1; ln.x2 = x2; ln.y2 = y2;
-            ln.color = C().accent; ln.r = 1.6f; out.push_back(ln);
+            for (int e = 0; e < 4; ++e) {
+                const QwPt& a = _pts[(size_t)e];
+                const QwPt& b = _pts[(size_t)((e + 1) % 4)];
+                float ax, ay, bx, by;
+                imgToScreen(a.x, a.y, ax, ay);
+                imgToScreen(b.x, b.y, bx, by);
+                if (midMoved(e)) {
+                    QwPt m;
+                    midPoint(e, m);
+                    float mx, my;
+                    imgToScreen(m.x, m.y, mx, my);
+                    edgeLine(ax, ay, mx, my);
+                    edgeLine(mx, my, bx, by);
+                } else {
+                    edgeLine(ax, ay, bx, by);
+                }
+            }
+        } else {
+            for (size_t i = 0; i + 1 < _pts.size(); ++i) {
+                float x1, y1, x2, y2;
+                imgToScreen(_pts[i].x, _pts[i].y, x1, y1);
+                imgToScreen(_pts[i + 1].x, _pts[i + 1].y, x2, y2);
+                edgeLine(x1, y1, x2, y2);
+            }
         }
 
         // handles; the selected one wears an accent halo so a drag has an obvious target
@@ -1591,6 +1754,32 @@ void QwUi::build(std::vector<QwCmd>& out) {
             QwCmd disc; disc.kind = QW_DISC; disc.x = sx; disc.y = sy;
             disc.r = sel ? 6.5f : 5.f; disc.color = C().accent;
             out.push_back(disc);
+        }
+
+        // Bend points: small hollow rings, drawn after the corners so they read as secondary,
+        // and a filled one once that edge has been bent.
+        if (_pts.size() == 4) {
+            for (int e = 0; e < 4; ++e) {
+                QwPt m;
+                midPoint(e, m);
+                float sx, sy;
+                imgToScreen(m.x, m.y, sx, sy);
+                const bool sel = (_sel == 4 + e);
+                if (sel) {
+                    QwCmd halo; halo.kind = QW_RING; halo.x = sx; halo.y = sy;
+                    halo.r = 9.f; halo.x2 = 1.2f; halo.color = C().accent;
+                    out.push_back(halo);
+                }
+                QwCmd ring; ring.kind = QW_RING; ring.x = sx; ring.y = sy;
+                ring.r = sel ? 6.5f : 6.f; ring.x2 = 1.6f;
+                ring.color = midMoved(e) ? C().accent : C().ring;
+                out.push_back(ring);
+                if (midMoved(e)) {
+                    QwCmd dot; dot.kind = QW_DISC; dot.x = sx; dot.y = sy;
+                    dot.r = 2.4f; dot.color = C().accent;
+                    out.push_back(dot);
+                }
+            }
         }
 
         // Four corner brackets around the point the magnet just landed on. It answers

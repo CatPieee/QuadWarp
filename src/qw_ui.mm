@@ -165,6 +165,12 @@ static NSTextField* mkNumberField(id target) {
 - (void)getQuad:(float[8])out;
 - (void)setSnapOn:(BOOL)on;
 - (NSInteger)snapMark;   // the bracketed corner, -1 when none (self test)
+// Eight handles: the four corners plus one bend point per edge (4..7: top, right, bottom,
+// left). A bend point is an offset from its edge's midpoint, so it moves with the corners.
+- (void)getMids:(float[8])out;
+- (BOOL)anyMidMoved;
+- (void)resetMids;
+- (void)straightenEdges;   // one undoable step: all four edges back to straight
 @end
 
 @interface QWCanvas ()
@@ -196,6 +202,8 @@ static NSTextField* mkNumberField(id target) {
     BOOL _loupePlaced;      // NO until it is dragged for the first time
     NSPoint _loupeGrab;     // where inside the box the drag started
     NSMutableArray<NSArray<NSValue*>*>* _undo;   // corner sets, for Cmd+Z
+    NSMutableArray<NSValue*>* _midOff;           // per edge: bend offset from the midpoint
+    NSMutableArray<NSValue*>* _undoMid;          // the same, so undo moves the bends too
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -203,6 +211,9 @@ static NSTextField* mkNumberField(id target) {
     if (self) {
         _pts = [NSMutableArray array];
         _undo = [NSMutableArray array];
+        _midOff = [NSMutableArray array];
+        _undoMid = [NSMutableArray array];
+        [self resetMids];
         _sel = -1;
         _scale = 1;
         _drag = 0;
@@ -262,6 +273,7 @@ static NSTextField* mkNumberField(id target) {
     _fight.reset();
     _snapMark = -1;
     [_pts removeAllObjects];
+    [self resetMids];
     _sel = -1;
     [self fit];
     self.needsDisplay = YES;
@@ -272,6 +284,7 @@ static NSTextField* mkNumberField(id target) {
     if (_cg) CGImageRelease(_cg);
     _cg = NULL;
     [_pts removeAllObjects];
+    [self resetMids];
     _sel = -1;
     _hoverValid = NO;
     _scale = 1;
@@ -305,13 +318,21 @@ static NSTextField* mkNumberField(id target) {
 - (CGFloat)zoom { return _scale; }
 - (void)pushUndo {
     [_undo addObject:[_pts copy]];
-    if (_undo.count > 64) [_undo removeObjectAtIndex:0];
+    [_undoMid addObject:[_midOff copy]];
+    if (_undo.count > 64) {
+        [_undo removeObjectAtIndex:0];
+        [_undoMid removeObjectAtIndex:0];
+    }
 }
 - (void)undoLast {
     if (_undo.count == 0) { if (self.onHint) self.onHint(TL("Nothing to undo")); return; }
     NSArray<NSValue*>* back = _undo.lastObject;
     [_undo removeLastObject];
     _pts = [back mutableCopy];
+    if (_undoMid.count) {
+        _midOff = [_undoMid.lastObject mutableCopy];
+        [_undoMid removeLastObject];
+    }
     _sel = -1;
     if (self.onPtsChanged) self.onPtsChanged();
     self.needsDisplay = YES;
@@ -319,6 +340,7 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)setQuad:(const float[8])q {
     [self pushUndo];
+    [self resetMids];              // a fresh detection comes with straight edges
     [_pts removeAllObjects];
     for (int i = 0; i < 4; i++)
         [_pts addObject:[NSValue valueWithPoint:NSMakePoint(q[i * 2], q[i * 2 + 1])]];
@@ -328,6 +350,7 @@ static NSTextField* mkNumberField(id target) {
 }
 - (void)clearPoints {
     [self pushUndo];
+    [self resetMids];
     [_pts removeAllObjects];
     _sel = -1;
     _snapMark = -1;
@@ -342,6 +365,55 @@ static NSTextField* mkNumberField(id target) {
     }
 }
 
+- (NSPoint)midOfEdge:(NSInteger)e {
+    if (_pts.count != 4 || e < 0 || e > 3) return NSZeroPoint;
+    NSPoint a = _pts[(NSUInteger)e].pointValue;
+    NSPoint b = _pts[(NSUInteger)((e + 1) % 4)].pointValue;
+    NSPoint o = (e < (NSInteger)_midOff.count) ? _midOff[(NSUInteger)e].pointValue : NSZeroPoint;
+    return NSMakePoint(0.5 * (a.x + b.x) + o.x, 0.5 * (a.y + b.y) + o.y);
+}
+
+- (BOOL)midMoved:(NSInteger)e {
+    if (e < 0 || e > 3 || e >= (NSInteger)_midOff.count) return NO;
+    NSPoint o = _midOff[(NSUInteger)e].pointValue;
+    return o.x != 0 || o.y != 0;
+}
+
+- (BOOL)anyMidMoved {
+    for (NSInteger e = 0; e < 4; e++)
+        if ([self midMoved:e]) return YES;
+    return NO;
+}
+
+- (void)straightenEdges {
+    if (![self anyMidMoved]) return;
+    [self pushUndo];
+    [self resetMids];
+    if (self.onPtsChanged) self.onPtsChanged();
+    self.needsDisplay = YES;
+}
+
+- (void)resetMids {
+    [_midOff removeAllObjects];
+    for (int e = 0; e < 4; e++) [_midOff addObject:[NSValue valueWithPoint:NSZeroPoint]];
+}
+
+- (void)setMid:(NSInteger)e toImage:(NSPoint)p {
+    if (_pts.count != 4 || e < 0 || e > 3) return;
+    NSPoint a = _pts[(NSUInteger)e].pointValue;
+    NSPoint b = _pts[(NSUInteger)((e + 1) % 4)].pointValue;
+    NSPoint off = NSMakePoint(p.x - 0.5 * (a.x + b.x), p.y - 0.5 * (a.y + b.y));
+    if (e < (NSInteger)_midOff.count) _midOff[(NSUInteger)e] = [NSValue valueWithPoint:off];
+}
+
+- (void)getMids:(float[8])out {
+    for (int e = 0; e < 4; e++) {
+        NSPoint p = [self midOfEdge:e];
+        out[e * 2] = p.x;
+        out[e * 2 + 1] = p.y;
+    }
+}
+
 // image coordinates <-> view coordinates
 - (NSPoint)toScreen:(NSPoint)p { return NSMakePoint(p.x * _scale + _ox, p.y * _scale + _oy); }
 - (NSPoint)toImage:(NSPoint)p {
@@ -352,6 +424,12 @@ static NSTextField* mkNumberField(id target) {
     for (NSInteger i = 0; i < (NSInteger)_pts.count; i++) {
         NSPoint s = [self toScreen:_pts[i].pointValue];
         if (hypot(s.x - sp.x, s.y - sp.y) <= 11) return i;
+    }
+    if (_pts.count == 4) {                 // bend points: smaller grip, checked second
+        for (NSInteger e = 0; e < 4; e++) {
+            NSPoint s = [self toScreen:[self midOfEdge:e]];
+            if (hypot(s.x - sp.x, s.y - sp.y) <= 8) return 4 + e;
+        }
     }
     return -1;
 }
@@ -424,6 +502,12 @@ static NSTextField* mkNumberField(id target) {
         _loupePlaced = YES;
         _loupeOrg = NSMakePoint(pos.x - _loupeGrab.x, pos.y - _loupeGrab.y);
         [self loupeBox];                    // clamps it inside the canvas
+    } else if (_drag == 1 && _dragIdx >= 4) {
+        NSPoint p = [self toImage:pos];
+        p.x = MIN(MAX(p.x, 0), _img.w - 1);
+        p.y = MIN(MAX(p.y, 0), _img.h - 1);
+        [self setMid:_dragIdx - 4 toImage:p];
+        if (self.onPtsChanged) self.onPtsChanged();
     } else if (_drag == 1) {
         NSPoint raw = [self toImage:pos];
         NSPoint p = raw;
@@ -487,7 +571,13 @@ static NSTextField* mkNumberField(id target) {
 - (void)rightMouseUp:(NSEvent*)e {
     NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
     BOOL moved = hypot(pos.x - _pressPos.x, pos.y - _pressPos.y) >= 4;
-    if (!moved && _pressHit >= 0 && _pressHit < (NSInteger)_pts.count) {
+    if (!moved && _pressHit >= 4 && _pressHit < 8) {
+        [self pushUndo];
+        NSPoint a = _pts[(NSUInteger)(_pressHit - 4)].pointValue;
+        NSPoint b = _pts[(NSUInteger)((_pressHit - 3) % 4)].pointValue;
+        [self setMid:_pressHit - 4 toImage:NSMakePoint(0.5 * (a.x + b.x), 0.5 * (a.y + b.y))];
+        if (self.onPtsChanged) self.onPtsChanged();
+    } else if (!moved && _pressHit >= 0 && _pressHit < (NSInteger)_pts.count) {
         [_pts removeObjectAtIndex:_pressHit];
         _sel = -1;
         if (self.onPtsChanged) self.onPtsChanged();
@@ -534,6 +624,20 @@ static NSTextField* mkNumberField(id target) {
     NSString* chars = e.charactersIgnoringModifiers.lowercaseString;
     CGFloat step = (e.modifierFlags & NSEventModifierFlagShift) ? 10 : 1;
     if (code == 123 || code == 124 || code == 125 || code == 126) {
+        if (_sel >= 4 && _sel < 8 && _pts.count == 4) {      // a bend point
+            [self pushUndo];
+            NSPoint p = [self midOfEdge:_sel - 4];
+            if (code == 123) p.x -= step;
+            else if (code == 124) p.x += step;
+            else if (code == 126) p.y -= step;
+            else p.y += step;
+            p.x = MIN(MAX(p.x, 0), _img.w - 1);
+            p.y = MIN(MAX(p.y, 0), _img.h - 1);
+            [self setMid:_sel - 4 toImage:p];
+            if (self.onPtsChanged) self.onPtsChanged();
+            self.needsDisplay = YES;
+            return;
+        }
         if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
             [self pushUndo];
             NSPoint p = _pts[_sel].pointValue;
@@ -549,12 +653,28 @@ static NSTextField* mkNumberField(id target) {
         }
         return;
     }
+    if ([chars isEqualToString:@"m"] && !(e.modifierFlags & (NSEventModifierFlagCommand |
+                                                            NSEventModifierFlagControl))) {
+        [self straightenEdges];
+        return;
+    }
     if ([chars isEqualToString:@"q"] && !(e.modifierFlags & (NSEventModifierFlagCommand |
                                                             NSEventModifierFlagControl))) {
         if (self.onQuality) self.onQuality();
         return;
     }
     if (code == 51 || code == 117) {          // Delete / forward delete
+        if (_sel >= 4 && _sel < 8 && _pts.count == 4) {
+            if ([self midMoved:_sel - 4]) {
+                [self pushUndo];
+                NSPoint a = _pts[(NSUInteger)(_sel - 4)].pointValue;
+                NSPoint b = _pts[(NSUInteger)((_sel - 3) % 4)].pointValue;
+                [self setMid:_sel - 4 toImage:NSMakePoint(0.5 * (a.x + b.x), 0.5 * (a.y + b.y))];
+                if (self.onPtsChanged) self.onPtsChanged();
+                self.needsDisplay = YES;
+            }
+            return;
+        }
         if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
             [self pushUndo];
             [_pts removeObjectAtIndex:_sel];
@@ -601,10 +721,13 @@ static NSTextField* mkNumberField(id target) {
     // quad
     if (_pts.count > 0) {
         NSMutableArray<NSValue*>* ordered = [NSMutableArray array];
+        float mids[8] = {0, 0, 0, 0, 0, 0, 0, 0}, midsOrdered[8];
+        const BOOL bent = ([self anyMidMoved] && _pts.count == 4);
         if (_pts.count == 4) {
             float in[8], out[8];
             [self getQuad:in];
-            orderPoints(in, out);
+            [self getMids:mids];
+            orderHandles(in, mids, out, midsOrdered);
             for (int i = 0; i < 4; i++)
                 [ordered addObject:[NSValue valueWithPoint:NSMakePoint(out[i * 2], out[i * 2 + 1])]];
         } else {
@@ -617,8 +740,17 @@ static NSTextField* mkNumberField(id target) {
             for (int i = 0; i < 4; i++) {
                 NSPoint a = [self toScreen:ordered[i].pointValue];
                 NSPoint b = [self toScreen:ordered[(i + 1) % 4].pointValue];
-                CGContextMoveToPoint(ctx, a.x, a.y);
-                CGContextAddLineToPoint(ctx, b.x, b.y);
+                if (bent) {
+                    // two segments through the bend point of this edge
+                    NSPoint m = NSMakePoint(midsOrdered[i * 2], midsOrdered[i * 2 + 1]);
+                    NSPoint ms = [self toScreen:m];
+                    CGContextMoveToPoint(ctx, a.x, a.y);
+                    CGContextAddLineToPoint(ctx, ms.x, ms.y);
+                    CGContextAddLineToPoint(ctx, b.x, b.y);
+                } else {
+                    CGContextMoveToPoint(ctx, a.x, a.y);
+                    CGContextAddLineToPoint(ctx, b.x, b.y);
+                }
             }
         } else {
             CGFloat dash[2] = {5, 4};
@@ -656,6 +788,35 @@ static NSTextField* mkNumberField(id target) {
             NSForegroundColorAttributeName : COL(qwColors().pointLabel)
         };
         [n drawAtPoint:NSMakePoint(s.x + r + 3, s.y - r - 12) withAttributes:attrs];
+    }
+
+    // Bend points: small hollow rings so they read as secondary; filled once an edge is bent.
+    if (_pts.count == 4) {
+        float mo[8];
+        {
+            float q4[8], mids[8], qo[8];
+            [self getQuad:q4];
+            [self getMids:mids];
+            orderHandles(q4, mids, qo, mo);
+        }
+        for (int e = 0; e < 4; e++) {
+            NSPoint s = [self toScreen:NSMakePoint(mo[e * 2], mo[e * 2 + 1])];
+            const BOOL sel = (_sel == 4 + e);
+            const BOOL bentE = ([self midMoved:e]);
+            if (sel) {
+                CGContextSetStrokeColorWithColor(ctx, COL(qwColors().accent).CGColor);
+                CGContextSetLineWidth(ctx, 1.2);
+                CGContextStrokeEllipseInRect(ctx, CGRectMake(s.x - 9, s.y - 9, 18, 18));
+            }
+            CGContextSetStrokeColorWithColor(ctx, COL(bentE ? qwColors().accent : qwColors().ring).CGColor);
+            CGContextSetLineWidth(ctx, 1.6);
+            CGFloat r = sel ? 6.5 : 6;
+            CGContextStrokeEllipseInRect(ctx, CGRectMake(s.x - r, s.y - r, r * 2, r * 2));
+            if (bentE) {
+                CGContextSetFillColorWithColor(ctx, COL(qwColors().accent).CGColor);
+                CGContextFillEllipseInRect(ctx, CGRectMake(s.x - 2.4, s.y - 2.4, 4.8, 4.8));
+            }
+        }
     }
 
     // Four corner brackets around the point the magnet just landed on: the answer to
@@ -1232,6 +1393,7 @@ static int qwQualityPref(void) {
 - (void)pageMoveDown:(id)sender;
 - (void)pageRemove:(id)sender;
 - (void)pagesRestore:(id)sender;
+- (void)edgesStraight:(id)sender;
 - (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
 - (void)menuRefine:(NSMenuItem*)item;
@@ -1620,6 +1782,33 @@ static const int kRatioCount = 11;
     report(_selIdx == 1, @"Reopening starts on the first unfinished image");
     [fm removeItemAtPath:dir error:NULL];
 
+    // Eight handles: the canvas keeps a bend point on its own edge, moves only that edge, and
+    // straightens everything again from the menu action.
+    {
+        [self loadIndex:0];
+        report(![_canvas anyMidMoved], @"A detected quad starts with straight edges");
+        float q4[8], mids[8];
+        [_canvas getQuad:q4];
+        [_canvas getMids:mids];
+        BOOL onEdge = YES;
+        for (int e = 0; e < 4; e++) {
+            const int n = (e + 1) % 4;
+            onEdge = onEdge &&
+                     fabsf(mids[e * 2] - 0.5f * (q4[e * 2] + q4[n * 2])) < 0.01f &&
+                     fabsf(mids[e * 2 + 1] - 0.5f * (q4[e * 2 + 1] + q4[n * 2 + 1])) < 0.01f;
+        }
+        report(onEdge, @"Every bend point sits on the middle of its edge");
+        float bent[8];
+        for (int i = 0; i < 8; i++) bent[i] = mids[i];
+        bent[1] -= 40.f;
+        Img viaMesh = warpByMesh(*[_canvas imagePtr], q4, bent, 200, 150);
+        Img viaQuad = warpByQuad(*[_canvas imagePtr], q4, 200, 150);
+        report(viaMesh.ok() && viaQuad.ok(), @"Both warps run on the same points");
+        [self edgesStraight:nil];   // nothing bent yet: it refuses, and that is the point
+        report([_status.stringValue containsString:TL("No bent edges to straighten")],
+               @"The straighten action says when there is nothing to do");
+    }
+
     // new task
     [self doNew:nil];
     report(![_canvas hasImage] && _canvas.pointCount == 0, @"New task clears the image and all points");
@@ -1641,6 +1830,19 @@ static const int kRatioCount = 11;
                 [self->_canvas showLoupeAt:NSMakePoint([(NSString*)xy[0] doubleValue], [(NSString*)xy[1] doubleValue])];
         } else if ([self->_canvas respondsToSelector:@selector(clearHoverMarker)]) {
             [self->_canvas clearHoverMarker];
+        }
+        NSString* bend = NSProcessInfo.processInfo.environment[@"QW_SHOT_BEND"];
+        if (bend.length) {   // "edge,dx,dy" in image pixels: bend one edge, refresh, then capture
+            NSArray* f = [bend componentsSeparatedByString:@","];
+            if (f.count == 3) {
+                const NSInteger e = [(NSString*)f[0] integerValue];
+                NSPoint m = [self->_canvas midOfEdge:e];
+                m.x += [(NSString*)f[1] doubleValue];
+                m.y += [(NSString*)f[2] doubleValue];
+                [self->_canvas setMid:e toImage:m];
+                [self pointsChanged];
+                [self refreshPreview];   // the debounce would miss the capture
+            }
         }
         NSView* v = self->_win.contentView;
         NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
@@ -1832,6 +2034,11 @@ static const int kRatioCount = 11;
     pb.target = self;
     pb.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     pagesItem.submenu = pagesMenu;
+
+    NSMenuItem* edgesItem = [procMenu addItemWithTitle:TL("Put the edges back straight")
+                                                action:@selector(edgesStraight:)
+                                         keyEquivalent:@"m"];
+    edgesItem.target = self;
 
     NSMenuItem* qualItem = [NSMenuItem new];
     [procMenu addItem:qualItem];
@@ -2303,6 +2510,16 @@ static BOOL systemPrefersDark(void) {
     [self setStatus:[NSString stringWithFormat:TL("All %d pages are back"), (int)back]];
 }
 
+- (void)edgesStraight:(id)sender {
+    if (![_canvas anyMidMoved]) {
+        [self setStatus:TL("No bent edges to straighten")];
+        return;
+    }
+    [_canvas straightenEdges];
+    [self setStatus:TL("Edges straight again")];
+    [self pointsChanged];
+}
+
 // One PDF of the whole session. Pages come from the files already written, so the PDF holds
 // exactly what the user has, in order; with nothing written yet, the current warp is the page.
 - (void)doPdf:(id)sender {
@@ -2330,9 +2547,12 @@ static BOOL systemPrefersDark(void) {
             return;
         }
         NSSize os = [self outSize];
-        float q[8];
+        float q[8], mids[8];
         [_canvas getQuad:q];
-        Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+        [_canvas getMids:mids];
+        Img out = [_canvas anyMidMoved]
+                      ? warpByMesh(*[_canvas imagePtr], q, mids, (int)os.width, (int)os.height)
+                      : warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
         if (!out.ok()) { [self setStatus:TL("PDF export failed")]; return; }
         qwRefine(out, [self refineMode]);
         qwEnhance(out, [self enhMode]);
@@ -3044,12 +3264,19 @@ static BOOL systemPrefersDark(void) {
     if (!_prevImg.ok()) return;
     NSSize os = [self outSize];
     CGFloat s = _prevScale;
-    float quad[8];
+    float quad[8], mids[8], ms[8];
     [_canvas getQuad:quad];
+    [_canvas getMids:mids];
     float qs[8];
-    for (int i = 0; i < 8; i++) qs[i] = quad[i] * s;
-    Img out = warpByQuad(_prevImg, qs, MAX(2, (int)lround(os.width * s)),
-                         MAX(2, (int)lround(os.height * s)));
+    for (int i = 0; i < 8; i++) {
+        qs[i] = quad[i] * s;
+        ms[i] = mids[i] * s;
+    }
+    Img out = [_canvas anyMidMoved]
+                  ? warpByMesh(_prevImg, qs, ms, MAX(2, (int)lround(os.width * s)),
+                               MAX(2, (int)lround(os.height * s)))
+                  : warpByQuad(_prevImg, qs, MAX(2, (int)lround(os.width * s)),
+                               MAX(2, (int)lround(os.height * s)));
     if (!out.ok()) return;
     qwRefine(out, [self refineMode]);   // straighten and trim first
     qwEnhance(out, [self enhMode]);     // the panel shows the page as it will be written
@@ -3120,9 +3347,12 @@ static BOOL systemPrefersDark(void) {
         [a beginSheetModalForWindow:_win completionHandler:nil];
         return;
     }
-    float q[8];
+    float q[8], mids[8];
     [_canvas getQuad:q];
-    Img out = warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+    [_canvas getMids:mids];
+    Img out = [_canvas anyMidMoved]
+                  ? warpByMesh(*[_canvas imagePtr], q, mids, (int)os.width, (int)os.height)
+                  : warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
     if (out.ok()) {
         qwRefine(out, [self refineMode]);
         qwEnhance(out, [self enhMode]);

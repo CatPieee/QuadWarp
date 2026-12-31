@@ -55,6 +55,7 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - **Cleanup for the finished scan**: one button cycles Original → Grayscale → Black & white → Shadow off; the panel shows the cleaned page, and the file that gets written is the same page
 - **One PDF, many pages**: everything a session produced, in list order, as one file with real page geometry; the page itself can be the size of the scan, A4 or Letter, at a real margin
 - **Fix the pages before the PDF**: a page list you can edit — move a page up or down, take one out, put it back (`⌥⌘↑ ↓ ⌫ Z` on macOS); the files on disk are never touched, the PDF exports exactly the list you see
+- **Bend an edge when the page is not a quadrilateral**: each edge has a bend point in its middle for a folded corner or a curved spine — drag it and only that edge follows; `M` straightens all four again, and with the bend points untouched the result is exactly what it was before they existed
 - **Refine, on the same button**: Off → Straighten (measures the leftover tilt, up to ±6°, and turns the page level) → Straighten + trim (then cuts the desk edge off and leaves a hair of paper); a page already square is left alone
 - **Saving quality in words**: High / Balanced / Small (JPEG 92 / 82 / 70) as a saved setting, `q` steps through it, and the status line names it next to the file size
 - Files carry their resolution (300 dpi), so a print comes out the size of the paper you scanned

@@ -508,6 +508,80 @@ static void exportPass(const char* sample) {
 
 // The pages of the PDF are a list the user can edit: drop the page that went wrong, move one
 // where it belongs, put back what was dropped. The files on disk are never touched.
+// Eight handles in the model: a bend point sits on its edge's midpoint, a drag on it moves
+// that edge only, arrow keys nudge it, and undo takes the bend back.
+static void meshPass(const char* sample) {
+    printf("\n-- eight handles --\n");
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(sample, err), "sample loads with the mesh available");
+    check(ui.pointCount() == 4, "four corners after detection");
+    check(!ui.anyMidMoved(), "detection leaves the four edges straight");
+    check(QwUi::handleCountTotal() == 8, "eight handles in total");
+
+    // each bend point starts exactly on the midpoint of its own edge
+    bool onMid = true;
+    for (int e = 0; e < 4; ++e) {
+        const QwPt a = ui.pointAt(e), b = ui.pointAt((e + 1) % 4);
+        const QwPt m = ui.handleAt(4 + e);
+        onMid = onMid && std::fabs(m.x - 0.5f * (a.x + b.x)) < 0.01f &&
+                std::fabs(m.y - 0.5f * (a.y + b.y)) < 0.01f;
+    }
+    check(onMid, "every bend point starts on the middle of its edge");
+
+    // a press on the bend point selects it, and that is where a drag would start
+    const QwPt topMid = ui.handleAt(4);
+    float sx = 0, sy = 0;
+    ui.imgToScreen(topMid.x, topMid.y, sx, sy);
+    ui.mouseDown(sx, sy, false, false);
+    check(ui.selection() == 4, "a press on the top bend point selects it");
+
+    // drag it up by 40 screen points: the model follows the pointer, in image pixels
+    float zeroX = 0, zeroY = 0, oneY = 0;
+    ui.imgToScreen(0.f, 0.f, zeroX, zeroY);
+    ui.imgToScreen(0.f, 100.f, zeroX, oneY);
+    const float scale = (oneY - zeroY) / 100.f;
+    ui.mouseDrag(sx, sy - 40.f, false);
+    ui.mouseUp(sx, sy - 40.f);
+    check(ui.midMoved(0), "the top edge is bent");
+    check(!ui.midMoved(1) && !ui.midMoved(2) && !ui.midMoved(3), "the other edges stay straight");
+    check(std::fabs(ui.handleAt(4).y - (topMid.y - 40.f / scale)) < 1.0f,
+          "it landed where the pointer went");
+
+    // the corners keep their own alignment: moving one drags its two bend points along
+    const QwPt before = ui.handleAt(4);
+    ui.setHandle(0, ui.pointAt(0).x + 10.f, ui.pointAt(0).y);
+    check(std::fabs(ui.handleAt(4).y - before.y) < 0.6f, "a corner move keeps the bend on its edge");
+
+    // arrow keys nudge the selected handle by a pixel
+    const float y0 = ui.handleAt(4).y;
+    ui.key(QW_KEY_UP, false);
+    check(std::fabs(ui.handleAt(4).y - (y0 - 1.f)) < 0.01f, "an arrow key nudges the bend point");
+
+    // the export still runs with bent edges, and it is a real file
+    std::string out, e2;
+    const bool warped = ui.applyWarp(out, e2);
+    check(warped, "a bent edge still exports");
+    if (warped) {
+        std::error_code ec;
+        check(fs::exists(fs::u8path(out)), "and the file is on disk");
+        fs::remove(fs::u8path(out), ec);
+    }
+
+    // M straightens every edge, and undo brings the bend back
+    ui.key(QW_KEY_M, false);
+    check(!ui.anyMidMoved(), "M puts all four edges back");
+    check(ui.undo(), "undo still has the bent set");
+    check(ui.midMoved(0), "and the bend is back");
+
+    // every bend point is somewhere in the image, not stuck at the origin
+    bool placed = true;
+    for (int e = 0; e < 4; ++e)
+        placed = placed && (ui.handleAt(4 + e).x != 0.f || ui.handleAt(4 + e).y != 0.f);
+    check(placed, "all four bend points sit somewhere in the image");
+}
+
 static void pagePass(const char* sample) {
     printf("\n-- pages before the PDF --\n");
     QwUi ui;
@@ -612,6 +686,7 @@ int main(int argc, char** argv) {
     chromePass(sample);
     exportPass(sample);
     pagePass(sample);
+    meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

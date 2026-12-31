@@ -11,7 +11,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | --- | --- | --- | --- | --- |
 | 1 | Quality presets in the UI | S | yes | **done, 1.7.1** |
 | 2 | Page reorder and delete before the PDF | M | yes | **done, 1.7.2** |
-| 3 | Edge-midpoint control points | L | yes | open |
+| 3 | Edge-midpoint control points | L | yes | **done, 1.7.4** |
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | open |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 
@@ -81,7 +81,7 @@ rebuild-from-scratch, so a mistake here corrupts the file rather than truncating
 **Risk.** Three front ends, three list renderings. Do the model and macOS first, land it, then port.
 Do not attempt a shared list widget in one sitting.
 
-## 3. Edge-midpoint control points — open
+## 3. Edge-midpoint control points — done (1.7.4)
 
 **Why.** Four corners describe a page that is a quadrilateral. A page with a folded corner, a
 spine that curves, or a sheet held down by a thumb is not one, and the warp has to guess. The
@@ -164,3 +164,24 @@ existing content stream, and a font decision taken separately from the recogniti
   fell through to *the scan's own size* while the shared model defaulted to A4, and the page
   operations only exist in the macOS menu — Windows and Linux have the model API but no row
   affordance yet.
+
+- **3. Edge midpoint control points** (1.7.4) — eight handles instead of four. `orderHandles()` in
+  `src/qw_core.cpp` sorts corners exactly as `orderPoints()` always has and carries the four edge
+  midpoints through the same permutation, so a midpoint can never end up attached to the wrong
+  edge; `warpByMesh()` builds a 3×3 grid (corners, edge midpoints, and a centre point from the
+  Coons formula `0.5·(sum of edge midpoints) − 0.25·(sum of corners)`) and samples it as four
+  bilinear cells, keeping the 4×4 supersample and the 60 MP guard from `warpByQuad()`. The model
+  stores each bend as an **offset from its own edge midpoint**, so moving a corner carries the bend
+  along with it; a bend never snaps, `Delete` straightens the selected edge, `M` straightens all
+  four, and the outline follows the bend so what you drag is what gets sampled. Export and preview
+  only take the mesh path when a bend is actually moved — with all eight points untouched the bytes
+  are identical to 1.7.3. 8 assertions in `qw_test` (straight mesh ≈ `warpByQuad` within 6/255, a
+  raised midpoint lands on that row, bending must change the output, ordering agrees with
+  `orderPoints`), 11 in `qw_ui_test` (`meshPass`), 3 in the macOS self-test.
+
+  The one design question worth recording: the first instinct was one homography per grid cell,
+  which produces a visible double line along every shared edge, because two projective maps do not
+  agree on where the shared edge's points go. Bilinear cells do agree, so the seams disappear by
+  construction. The cost is that a big pull reads as a crease rather than a smooth bow — that is
+  the interpolation being honest about what eight points can say. Screenshots come from
+  `QW_SHOT_BEND="edge,dx,dy"`, a capture-only hook like the existing `QW_SHOT_HOVER`.

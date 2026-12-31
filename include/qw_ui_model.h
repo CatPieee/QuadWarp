@@ -10,6 +10,7 @@
 //
 // Coordinates: window client area, origin top-left, y pointing down, in pixels.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,7 +47,7 @@ enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
     QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I,
-    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q
+    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q, QW_KEY_M
 };
 
 // ---- requests the back end has to serve ----
@@ -167,6 +168,17 @@ public:
     // One corner, in image pixels. Empty (0,0) when the index is out of range.
     QwPt pointAt(int i) const;
 
+    // -- eight handles: four corners (0..3) and one bend point per edge (4..7: top, right,
+    // bottom, left). A bend point is kept as an offset from the plain midpoint of its edge, so
+    // moving a corner takes the bend with it instead of leaving it behind in image space.
+    static int handleCountTotal() { return 8; }
+    QwPt handleAt(int i) const;                 // image pixels, corners and bend points alike
+    void setHandle(int i, float ix, float iy);  // clamp inside the image, redraw, re-preview
+    bool midMoved(int edge) const;              // edge 0..3: is this edge bent?
+    bool anyMidMoved() const;
+    void resetMids();                           // all four edges straight again
+    int selection() const { return _sel; }      // 0..7, or -1
+
     // Image pixels to view pixels and back, through the current fit and zoom. Front ends
     // and tests both need this, and neither should have to re-derive the fit by hand.
     void imgToScreen(float ix, float iy, float& sx, float& sy) const;
@@ -224,6 +236,8 @@ private:
 
     void setStatus(std::string s);
     bool quad(float q[8]) const;
+    void midPoint(int edge, QwPt& out) const;      // where that edge's bend point sits now
+    bool mesh(float q[8], float m[8]) const;       // corners plus the four bend points
     void drawSidebar(std::vector<QwCmd>& out);
     void drawToast(std::vector<QwCmd>& out);
     void drawLoupe(std::vector<QwCmd>& out);
@@ -275,6 +289,7 @@ private:
     double _snapMarkAt = 0;  // when that happened; the brackets fade out on their own
 
     std::vector<QwPt> _pts;
+    QwPt _midOff[4];                  // bend of each edge: offset from its midpoint, image px
     QwPt _hoverImg;                 // pointer in image pixels, for the magnifier
     bool _hoverValid = false;
     int _sel = -1, _drag = -1;      // -1 none, -2 panning the view, -3 dragging the magnifier
@@ -282,6 +297,7 @@ private:
 
     float _zoom = 1.0f, _panX = 0, _panY = 0;
     std::vector<std::vector<QwPt>> _undo;
+    std::vector<std::array<QwPt, 4>> _undoMid;   // undo keeps the bends in step with the corners
 
     QwRect _rOpen, _rPaste, _rNew, _rDetect, _rSnap, _rWarp, _rClear, _rFit, _rRatio, _rLang, _rTheme;
     QwRect _rEnh, _rPdf, _rRefine;   // cleanup cycle, PDF export, geometry cycle

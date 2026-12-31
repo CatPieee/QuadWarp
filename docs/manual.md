@@ -214,8 +214,9 @@ drifts, which is what the fine-tuning is for.
 | New task (clear everything) | Cmd+N (Ctrl+N) |
 | Zoom | wheel / trackpad, around the cursor |
 | Pan | right-drag, or Option + left-drag |
-| Nudge a point | select it, then arrow keys (Shift = 10 px) |
-| Remove a point | right-click it, or select and press Delete |
+| Nudge a point | select it, then arrow keys (Shift = 10 px); a bend point nudges too |
+| Remove a point | right-click it, or select and press Delete (a bend point straightens its edge) |
+| Straighten every edge | M |
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
@@ -303,6 +304,31 @@ The status line counts what is left — "Removed from the PDF (1 page left)", "M
 of this session's PDF (an older result already on disk, say) answer "that row is not in this PDF"
 instead of silently doing nothing. Windows and Linux have the same page operations in the shared
 model, but no list affordance yet.
+
+## Bending an edge
+
+Four corners describe a quadrilateral. A page with a folded corner, a spine that curves, or a
+corner held down by a thumb is not one — so each edge also has a **bend point** in its middle,
+drawn as a small hollow ring. Drag it and that edge, and only that edge, follows your pointer; the
+outline bends with it so you can see what will be sampled.
+
+| What | How |
+| --- | --- |
+| Bend one edge | drag the small ring on the middle of the edge |
+| Straighten the selected edge | select the ring, press Delete |
+| Straighten every edge | `M`, or **Process ▸ Put the edges back straight** |
+| Undo a bend | Cmd+Z (Ctrl+Z) |
+| Nudge the selected ring | arrow keys (Shift = 10 px) |
+
+Bend points do not snap: they are for following a curve by eye, and the magnet would fight you.
+They follow their edge — move a corner and the bend moves with it, at the same place along the
+edge. Moving the image's corners still works exactly as before, and with every ring left alone the
+result is pixel-for-pixel what it was before bend points existed, so nothing changes for a page
+that really is a quadrilateral.
+
+Because the mesh interpolates straight lines between the handles, a large pull reads as a crease
+in the middle of the edge rather than a smooth bow. That is the honest shape eight points can
+describe: pull a little to follow a lens curve, and it looks like the page.
 
 ## Magnifier
 

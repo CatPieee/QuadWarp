@@ -29,6 +29,20 @@ void autoSize(const float quad[8], int& outW, int& outH);
 // area-averages, so printed halftones do not turn into moire.
 Img warpByQuad(const Img& src, const float quad[8], int outW, int outH);
 
+// Eight handles: the four corners plus one bend point per edge, `mids` in corner order --
+// mids[0] sits on the edge from corner 0 to corner 1, and so on. Passing all four bend points
+// on their plain midpoints gives the ordinary square-up.
+//
+// orderHandles sorts the corners the way orderPoints does and carries the bend points with
+// them, so a quad clicked in any order still lines up.
+void orderHandles(const float quadIn[8], const float midsIn[8], float quadOut[8], float midsOut[8]);
+
+// Warp through the eight handles. The surface is a 2x2 patch of bilinear cells: continuous
+// across every cell border and passing exactly through all eight points. Not one homography
+// per cell, because two projective maps sharing an edge disagree on how that edge is
+// parameterised and the seam shows as a doubled line of pixels.
+Img warpByMesh(const Img& src, const float quad[8], const float mids[8], int outW, int outH);
+
 Img resizeArea(const Img& src, int W, int H);
 Img toGray(const Img& src);
 

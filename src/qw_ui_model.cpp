@@ -941,6 +941,14 @@ bool QwUi::saveAs(const std::string& targetUtf8, std::string& err) {
             err = std::string(T("Cannot write file: ")) + targetUtf8;
             return false;
         }
+    } else if (fmt == QW_FMT_TIFF) {
+        // our own writer, not the platform's: a .tif from Save As is then byte-for-byte the same
+        // shape as a page of the multi-page TIFF, with no thumbnail IFD for a reader to trip over
+        std::string terr;
+        if (!qwWriteTiffMulti(targetUtf8.c_str(), {out}, _dpi, terr)) {
+            err = std::string(T("Cannot write file: ")) + targetUtf8;
+            return false;
+        }
     } else if (!saveImageFile(out, targetUtf8.c_str(), qwQualityJpeg(_quality), _dpi)) {
         err = std::string(T("Cannot write file: ")) + targetUtf8;
         return false;

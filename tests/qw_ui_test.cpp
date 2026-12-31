@@ -980,10 +980,10 @@ static void tiffPass(const char* sample) {
     const std::string one = scratchPath("qw_one.tif");
     std::string e2;
     check(ui.saveAs(one, e2), "Save As writes a .tif");
-    // The platform's own writer is allowed to add a thumbnail IFD, so count pages loosely here:
-    // what must hold is that a .tif is a TIFF and reads back at the size of the page.
+    // Save As goes through our own writer, so the layout is the one the tests above pinned down:
+    // a header, one IFD, no thumbnail for a reader to mistake for the page.
     const std::string oneBytes = readAllBytes(one);
-    check(pageCount(oneBytes) >= 1, "one page, and it is really a TIFF");
+    check(pageCount(oneBytes) == 1, "one page, and it is really a TIFF");
     Img backOne = loadImageFile(one.c_str());
     check(backOne.ok() && backOne.w == 1787, "which reads back at the width of the page");
 

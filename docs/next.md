@@ -16,6 +16,8 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 | 6 | Page keys where there is no page list (Windows, Linux) | M | model side yes, the two windows only by CI compile | **done, 1.7.8** |
 | 7 | Windows CI has been red at the Test step since 2026-12-30 | S | yes — under Wine, see the note | **done, 1.7.10** |
+| 8 | Remember the corners of an image it has already seen | M | yes | open |
+| 9 | Save As: pick the folder, the name and the format, once | S/M | partly (no NSSavePanel headless) | open |
 
 ## Definition of done, for every item
 
@@ -149,12 +151,54 @@ assertions by name in one run: 174 PASS, 4 FAIL, all four in the PDF read-back.
 appeared. Under Wine afterwards: `qw_test` 90 PASS, `qw_ui_test` 178 PASS, both exit 0. macOS and the
 Linux box stayed green.
 
+**Confirming run.** `52951719203` on `6e3a119`: `macos-latest`, `windows-latest` and
+`ubuntu-latest` all `completed success` — the Windows **Test** step is green for the first time
+since 2026-12-30. The run and job conclusions are readable without a token
+(`api.github.com/repos/CatPieee/QuadWarp/actions/runs/<id>/jobs`); only the log bytes need admin.
+
 **Repro recipe, for next time.** On a Linux box: `apt-get install g++-mingw-w64-x86-64 wine64`
 (the archive mirror may answer 503; `mirrors.aliyun.com` works), then
 `cmake -B build-win -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
 -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" -DQUADWARP_BUILD_TESTS=ON
 -DQUADWARP_BUILD_GUI=OFF` and `wine64-stable build-win/qw_ui_test.exe examples/before.jpg`. The
 `-static` matters: otherwise the exe wants `libwinpthread-1.dll` and Wine exits 53 with no output.
+
+## 8. Remember the corners — open
+
+**Why.** Save & next ticks a row off, and reopening a file that was done shows it fresh: detection
+runs again and the four corners a person placed by hand (or the bends on a folded spine) are gone.
+On a batch of 300 scans the same page sometimes comes back — a re-scan, a rotated copy, the same
+document photographed twice — and the work is repeated for nothing. Lens and the scanner apps keep
+the crop with the document; this is the same idea, and the ledger that already remembers which files
+are done is where it belongs.
+
+**Shape.** The ledger line is `src<TAB>result` today; add optional fields after it rather than a new
+file, so an older ledger still loads and a newer one still reads on an older build (unknown fields
+are ignored). Store the four corners as image pixels, the four bend offsets, the output size, and
+the source's size + mtime so a file that changed underneath is not warped with yesterday's corners.
+`loadFile` then: if the record matches, place the corners and say "corners from last time (I detects
+again)" instead of running detection; `I` and `R` stay the way out. Do not restore for a file whose
+mtime or pixel size differs.
+
+**Verify.** `qw_ui_test`: save a file with moved corners, reopen it, the four points come back where
+they were and no detection happened; touch the mtime, reopen, detection runs instead; an older
+two-field ledger still parses.
+
+## 9. Save As — open
+
+**Why.** Today a save always writes `<source>_rectified.<same format>` next to the source. That is
+the right default and it should stay, but there is no way to say "into this folder, as a PDF, named
+this" without moving files afterwards.
+
+**Shape.** A `Save As…` command that opens the platform dialog (NSSavePanel on macOS, `GetSaveFileName`
+on Win32, a small GTK-less dialog or a typeable path on X11 — the last one is why this is M, not S),
+with the current name and folder pre-filled and a format popup that follows the file extension. The
+shared model grows `saveAs(targetPath, err)` that reuses the warp/refine/enhance pipeline and skips
+the `_rectified` suffix; the page list is untouched.
+
+**Verify.** Model side in `qw_ui_test` (a `saveAs` into a scratch folder writes exactly that name and
+format, and a name with no known extension is refused with a message). The three dialogs are
+compile-and-read, like the DPI work.
 
 ## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 

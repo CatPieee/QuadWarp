@@ -2366,7 +2366,12 @@ static BOOL systemPrefersDark(void) {
                     attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor,
                                  NSFontAttributeName : [NSFont systemFontOfSize:12]}];
         } else {
-            _btnSnap.attributedTitle = nil;
+            // attributedTitle is nonnull, so going back to the stock look means saying so with a
+            // string in the normal label colour, not by handing the button a nil.
+            _btnSnap.attributedTitle = [[NSAttributedString alloc]
+                initWithString:title
+                    attributes:@{NSForegroundColorAttributeName : NSColor.controlTextColor,
+                                 NSFontAttributeName : [NSFont systemFontOfSize:12]}];
         }
     }
     if (_status) [self layoutAll];   // the title is wider or narrower now

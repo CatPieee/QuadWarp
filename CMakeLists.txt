@@ -41,7 +41,7 @@ endif()
 set(QW_MSVC_FLAGS $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 # ---- command line tool (all platforms) ----
-add_executable(qwctl tools/qwctl.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
+add_executable(qwctl tools/qwctl.cpp src/qw_core.cpp src/qw_formats.cpp src/qw_tiff.cpp ${QW_IO_SRC})
 target_include_directories(qwctl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(qwctl PRIVATE ${QW_MSVC_FLAGS})
 if(APPLE)
@@ -56,7 +56,7 @@ if(APPLE)
 endif()
 
 # ---- detection benchmark (all platforms) ----
-add_executable(qw_eval tests/qw_eval.cpp src/qw_core.cpp src/qw_formats.cpp ${QW_IO_SRC})
+add_executable(qw_eval tests/qw_eval.cpp src/qw_core.cpp src/qw_formats.cpp src/qw_tiff.cpp ${QW_IO_SRC})
 target_include_directories(qw_eval PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(qw_eval PRIVATE ${QW_MSVC_FLAGS})
 if(APPLE)

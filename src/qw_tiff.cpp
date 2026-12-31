@@ -1,6 +1,7 @@
 // QuadWarp -- the multi-page TIFF writer. Little-endian, baseline, uncompressed, one strip per page.
 #include "qw_tiff.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -228,5 +229,241 @@ bool qwWriteTiffMulti(const char* pathUtf8, const std::vector<Img>& pages, int d
         fs::remove(fs::u8path(path), ec);
         return false;
     }
+    return true;
+}
+
+// ---- reading it back ----
+//
+// The portable back end has no TIFF decoder: stb reads JPEG, PNG, BMP, TGA, GIF, PSD, PNM and HDR
+// and stops there. That left a hole -- a .tif written by our own writer could not be opened again
+// on Windows or Linux, so "save as TIFF" was a one-way door. This is the reader that closes the
+// loop. It is baseline TIFF only (8 bits a sample, strips, no tiles) but it takes both of the
+// compressions a scan shop actually sends: none, and PackBits. LZW and Deflate are refused rather
+// than half-decoded.
+
+namespace {
+
+struct TiffBytes {
+    std::vector<unsigned char> p;
+    bool big = false;
+    bool has(size_t at, size_t len) const { return at <= p.size() && len <= p.size() - at; }
+    unsigned u16(size_t at) const {
+        if (!has(at, 2)) return 0;
+        return big ? (((unsigned)p[at] << 8) | p[at + 1]) : (p[at] | ((unsigned)p[at + 1] << 8));
+    }
+    unsigned u32(size_t at) const {
+        if (!has(at, 4)) return 0;
+        return big ? (((unsigned)p[at] << 24) | ((unsigned)p[at + 1] << 16) | ((unsigned)p[at + 2] << 8) |
+                     p[at + 3])
+                   : (p[at] | ((unsigned)p[at + 1] << 8) | ((unsigned)p[at + 2] << 16) |
+                      ((unsigned)p[at + 3] << 24));
+    }
+};
+
+unsigned typeSize(unsigned type) {
+    switch (type) {
+        case 1:
+        case 2:
+        case 6:
+        case 7:
+            return 1;   // byte, ascii, sbyte, undefined
+        case 3:
+        case 8:
+            return 2;   // short, sshort
+        case 4:
+        case 9:
+        case 11:
+            return 4;   // long, slong, float
+        case 5:
+        case 10:
+        case 12:
+            return 8;   // rational, srational, double
+        default:
+            return 0;
+    }
+}
+
+// One numeric entry of an IFD. Values live either inline in the entry or behind an offset.
+struct Field {
+    unsigned type = 0;
+    unsigned count = 0;
+    size_t at = 0;
+    bool ok = false;
+};
+
+Field fieldAt(const TiffBytes& b, size_t ifd, unsigned tag, unsigned idx = 0) {
+    Field f;
+    const unsigned n = b.u16(ifd);
+    for (unsigned i = 0; i < n; i++) {
+        const size_t e = ifd + 2 + (size_t)i * 12;
+        if (!b.has(e, 12)) break;
+        if (b.u16(e) != tag) continue;
+        f.type = b.u16(e + 2);
+        f.count = b.u32(e + 4);
+        const unsigned ts = typeSize(f.type);
+        if (ts == 0 || f.count == 0 || idx >= f.count) return f;   // there, but not a number we want
+        const size_t total = (size_t)ts * f.count;
+        f.at = (total <= 4) ? (e + 8 + (size_t)ts * idx) : (b.u32(e + 8) + (size_t)ts * idx);
+        f.ok = b.has(f.at, ts);
+        return f;
+    }
+    return f;
+}
+
+long long num(const TiffBytes& b, const Field& f) {
+    if (!f.ok) return -1;
+    switch (f.type) {
+        case 1:
+            return (long long)b.p[f.at];
+        case 6:
+            return (long long)(signed char)b.p[f.at];
+        case 3:
+            return (long long)b.u16(f.at);
+        case 8:
+            return (long long)(short)b.u16(f.at);
+        case 4:
+            return (long long)b.u32(f.at);
+        case 9:
+            return (long long)(int)b.u32(f.at);
+        default:
+            return -1;
+    }
+}
+
+// PackBits: 0..127 is a literal run of n+1 bytes, -1..-127 a repeat of 1-n, -128 does nothing.
+bool unpackPackBits(const unsigned char* src, size_t n, unsigned char* dst, size_t need) {
+    size_t i = 0, o = 0;
+    while (i < n && o < need) {
+        const int c = (int)(signed char)src[i++];
+        if (c >= 0) {
+            const size_t run = (size_t)c + 1;
+            if (i + run > n) return false;
+            for (size_t k = 0; k < run && o < need; k++) dst[o++] = src[i + k];
+            i += run;
+        } else if (c != -128) {
+            const size_t run = (size_t)(1 - c);
+            if (i >= n) return false;
+            for (size_t k = 0; k < run && o < need; k++) dst[o++] = src[i];
+            i++;
+        }
+    }
+    return o == need;
+}
+
+FILE* openForRead(const char* pathUtf8) {
+    const std::string path = pathUtf8;
+#ifdef _WIN32
+    bool ascii = true;
+    for (unsigned char c : path)
+        if (c >= 0x80) {
+            ascii = false;
+            break;
+        }
+    if (!ascii) {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+        return _wfopen(w.c_str(), L"rb");
+    }
+    return fopen(path.c_str(), "rb");
+#else
+    return fopen(path.c_str(), "rb");
+#endif
+}
+
+bool readPage(const TiffBytes& b, size_t ifd, Img& out) {
+    const long long w = num(b, fieldAt(b, ifd, 256));
+    const long long h = num(b, fieldAt(b, ifd, 257));
+    if (w <= 0 || h <= 0 || w > 100000 || h > 100000) return false;
+    const long long spp = fieldAt(b, ifd, 277).ok ? num(b, fieldAt(b, ifd, 277)) : 1;
+    const long long compression = fieldAt(b, ifd, 259).ok ? num(b, fieldAt(b, ifd, 259)) : 1;
+    const long long photometric =
+        fieldAt(b, ifd, 262).ok ? num(b, fieldAt(b, ifd, 262)) : (spp >= 3 ? 2 : 1);
+    const long long planar = fieldAt(b, ifd, 284).ok ? num(b, fieldAt(b, ifd, 284)) : 1;
+    const long long bits = num(b, fieldAt(b, ifd, 258));
+    if (spp != 1 && spp != 3 && spp != 4) return false;   // gray, RGB, RGBA -- not 2-channel
+    if (planar != 1) return false;                        // chunky only
+    if (bits != 8) return false;                          // 1-bit bilevel and 16-bit are other jobs
+    if (compression != 1 && compression != 32773) return false;
+
+    const Field offsets = fieldAt(b, ifd, 273);
+    const Field counts = fieldAt(b, ifd, 279);
+    if (!offsets.ok || !counts.ok || offsets.count == 0 || offsets.count != counts.count) return false;
+
+    long long rowsPerStrip = fieldAt(b, ifd, 278).ok ? num(b, fieldAt(b, ifd, 278)) : h;
+    if (rowsPerStrip <= 0 || rowsPerStrip > h) rowsPerStrip = h;
+
+    Img im((int)w, (int)h, (int)spp);
+    if (!im.ok()) return false;
+    const size_t rowBytes = (size_t)w * (size_t)spp;
+    std::vector<unsigned char> strip;
+    for (unsigned s = 0; s < offsets.count; s++) {
+        const long long off = num(b, fieldAt(b, ifd, 273, s));
+        const long long len = num(b, fieldAt(b, ifd, 279, s));
+        if (off < 0 || len <= 0 || !b.has((size_t)off, (size_t)len)) return false;
+        const size_t firstRow = (size_t)s * (size_t)rowsPerStrip;
+        if (firstRow >= (size_t)h) break;
+        const size_t rows = (std::min)((size_t)rowsPerStrip, (size_t)h - firstRow);
+        strip.resize(rows * rowBytes);
+        if (compression == 1) {
+            if ((size_t)len < strip.size()) return false;
+            memcpy(strip.data(), b.p.data() + off, strip.size());
+        } else if (!unpackPackBits(b.p.data() + off, (size_t)len, strip.data(), strip.size())) {
+            return false;
+        }
+        memcpy(im.px.data() + firstRow * rowBytes, strip.data(), strip.size());
+    }
+
+    if (photometric == 0) {   // WhiteIsZero: flip, because everywhere else in the app 0 is black
+        for (unsigned char& v : im.px) v = (unsigned char)(255 - v);
+    } else if (photometric != 1 && photometric != 2) {
+        return false;   // palette, CMYK, separated ink -- refused rather than guessed at
+    }
+    out = im;
+    return true;
+}
+
+}  // namespace
+
+bool qwReadTiffPage(const char* pathUtf8, int pageIndex, Img& out, int* pageCount) {
+    out = Img();
+    if (pageCount) *pageCount = 0;
+    if (!pathUtf8 || !*pathUtf8 || pageIndex < 0) return false;
+    FILE* f = openForRead(pathUtf8);
+    if (!f) return false;
+    TiffBytes b;
+    unsigned char chunk[65536];
+    for (;;) {
+        const size_t n = fread(chunk, 1, sizeof chunk, f);
+        if (n) b.p.insert(b.p.end(), chunk, chunk + n);
+        if (n < sizeof chunk) break;
+    }
+    fclose(f);
+
+    if (b.p.size() < 8) return false;
+    if (b.p[0] == 'I' && b.p[1] == 'I') {
+        b.big = false;
+    } else if (b.p[0] == 'M' && b.p[1] == 'M') {
+        b.big = true;
+    } else {
+        return false;
+    }
+    if (b.u16(2) != 42) return false;   // BigTIFF (43) is not a document format we meet
+
+    size_t ifd = b.u32(4);
+    int pages = 0;
+    Img page;
+    bool got = false;
+    while (ifd && pages < 4096) {
+        if (!b.has(ifd, 2)) break;
+        if (pages == pageIndex) got = readPage(b, ifd, page);
+        pages++;
+        const unsigned n = b.u16(ifd);
+        if (!b.has(ifd + 2 + (size_t)n * 12, 4)) break;
+        ifd = b.u32(ifd + 2 + (size_t)n * 12);
+    }
+    if (pageCount) *pageCount = pages;
+    if (!got) return false;
+    out = page;
     return true;
 }

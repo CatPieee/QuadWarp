@@ -819,6 +819,65 @@ int main(int argc, char** argv) {
         check(!qwWriteTiffMulti(gpath.c_str(), none, 300, err) && !err.empty(),
               "an empty image is refused with a reason");
 
+        // the portable back end has no stb TIFF decoder, so the reader has to stand on its own:
+        // this is the assertion that also covers Windows and Linux, where ImageIO is not there
+        Img rp;
+        int rpages = 0;
+        check(qwReadTiffPage(path.c_str(), 0, rp, &rpages) && rpages == 3,
+              "our reader counts three pages in the file we just wrote");
+        check(rp.ok() && rp.w == 64 && rp.h == 48 && rp.c == 3, "and returns page one at its own size");
+        bool rsame = rp.ok();
+        for (size_t i = 0; rsame && i < a.px.size(); i += 53)
+            if (rp.px[i] != a.px[i]) rsame = false;
+        check(rsame, "with the pixels that went in");
+        Img rp2;
+        check(qwReadTiffPage(path.c_str(), 2, rp2, &rpages) && rp2.ok() && rp2.w == 10,
+              "page three comes back by index");
+        Img rg;
+        check(qwReadTiffPage(gpath.c_str(), 0, rg, &rpages) && rg.ok() && rg.c == 1 && rpages == 1,
+              "a gray page reads back as one channel");
+        Img past;
+        check(!qwReadTiffPage(path.c_str(), 9, past, &rpages) && rpages == 3,
+              "a page past the end fails but still reports the count");
+        check(!qwReadTiffPage("no-such-file.tif", 0, past, &rpages) && rpages == 0,
+              "a missing file is not a TIFF");
+
+        // a PackBits file, laid out by hand: this is what a fax-shaped TIFF looks like
+        std::string pberr;
+        const std::string pbpath = (fs::temp_directory_path(ec) / "qw_packbits.tif").u8string();
+        {
+            std::vector<unsigned char> t;
+            auto put8 = [&](unsigned v) { t.push_back((unsigned char)v); };
+            auto put16 = [&](unsigned v) { put8(v & 0xFF); put8((v >> 8) & 0xFF); };
+            auto put32 = [&](unsigned v) { put8(v & 0xFF); put8((v >> 8) & 0xFF);
+                                           put8((v >> 16) & 0xFF); put8((v >> 24) & 0xFF); };
+            const unsigned char pixels[8] = {10, 20, 30, 40, 50, 60, 70, 80};
+            put8('I'); put8('I'); put16(42); put32(8);
+            // one strip: literal run of 8 bytes, so the data is 8 + the run header
+            const size_t pixAt = 8 + 2 + 8 * 12 + 4;   // after the IFD and its next pointer
+            put16(8);                                              // eight entries
+            // 256 width, 257 height, 258 bits, 259 compression, 262 photometric, 273 offset, 277 spp, 279 count
+            const unsigned tags[8] = {256, 257, 258, 259, 262, 273, 277, 279};
+            const unsigned vals[8] = {4, 2, 8, 32773, 1, (unsigned)pixAt, 1, 9};
+            for (int i = 0; i < 8; i++) {
+                put16(tags[i]); put16(3); put32(1); put16(vals[i]); put16(0);
+            }
+            put32(0);
+            put8(7);
+            for (unsigned char v : pixels) put8(v);
+            FILE* f = fopen(pbpath.c_str(), "wb");
+            if (f) {
+                fwrite(t.data(), 1, t.size(), f);
+                fclose(f);
+            }
+        }
+        Img pbp;
+        check(qwReadTiffPage(pbpath.c_str(), 0, pbp, &rpages) && pbp.ok() && pbp.w == 4 && pbp.h == 2,
+              "a PackBits TIFF is unpacked, four by two");
+        check(pbp.ok() && pbp.px.size() == 8 && pbp.px[0] == 10 && pbp.px[7] == 80,
+              "and its pixels come out in order");
+        fs::remove(fs::u8path(pbpath), ec);
+
         for (const auto& p : {path, gpath}) fs::remove(fs::u8path(p), ec);
     }
 

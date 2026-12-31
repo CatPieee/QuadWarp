@@ -141,7 +141,13 @@ Img loadImageFile(const char* path) {
     int w = 0, h = 0, comp = 0;
     // comp is the file's own channel count: 1 gray, 2 gray+alpha, 3 RGB, 4 RGBA
     unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &comp, 0);
-    if (!data) return Img();
+    if (!data) {
+        // stb has no TIFF decoder, so the file we wrote a moment ago needs our own reader
+        Img tif;
+        int pages = 0;
+        if (qwReadTiffPage(path, 0, tif, &pages)) return tif;
+        return Img();
+    }
 
     const int c = (comp == 2) ? 4 : (comp == 0 ? 3 : comp);
     Img im(w, h, c);
@@ -198,6 +204,7 @@ bool qwFormatCanRead(int fmt) {
         case QW_FMT_PSD:
         case QW_FMT_PNM:
         case QW_FMT_HDR:
+        case QW_FMT_TIFF:   // our own baseline reader, in qw_tiff.cpp
             return true;
         default:
             return false;

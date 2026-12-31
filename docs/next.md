@@ -14,6 +14,8 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 3 | Edge-midpoint control points | L | yes | **done, 1.7.4** |
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | **done, 1.7.5** |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
+| 6 | Page keys where there is no page list (Windows, Linux) | M | partly — model side yes, the two windows only by CI compile | open |
+| 7 | Windows CI has been red at the Test step since 2026-12-30 | S | no — needs the log | open, see the note |
 
 ## Definition of done, for every item
 
@@ -104,6 +106,32 @@ grid lines (sample a gradient image and check the second derivative).
 
 **Risk.** This is where sharpness dies if the mesh interpolates in the wrong space. Keep the
 existing supersample/downscale path and only change where the source coordinate comes from.
+
+## 6. Page keys for Windows and Linux — open
+
+**Why.** 1.7.2 put the page list behind **Process ▸ Pages** on macOS, and 1.7.4/1.7.5 left Windows
+and Linux with the model API but no way to reach it: no rows to click, no keys. Those two builds
+can reorder the batch, but a page cannot be dropped from the PDF at all.
+
+**Shape.** Four new model keys — page up, page down, page out of the PDF, pages back — handled in
+`QwUi::key()` against the page that belongs to the current row, plus the i18n strings the status
+line needs. Then one modifier chord per front end: `Alt+Up/Down/Delete/Z` on Windows, `Alt` (Mod1)
+on X11. macOS keeps its menu, and picks up the same model calls.
+
+**Verify.** `qw_ui_test`: three saved pages, press the keys, check the PDF page count and order
+(that part is real here). The two window front ends only get the key mapping, and that is
+compile-and-read only — same limit as 1.7.5.
+
+## 7. The Windows test failure — open, needs the log
+
+Every run since 2026-12-30 fails at the `windows-latest` **Test** step while `ubuntu-latest` passes
+the same two test binaries against the same stb backend; one real cause was found and fixed in 1.7.6
+(the grayscale assertion asked for one channel, which stb's JPEG writer cannot produce), and the
+Ubuntu job went green. Windows still fails, so there is a second, Windows-only cause.
+
+The job log cannot be read from here: the Actions log endpoint wants repository admin rights, and
+`gh` is not installed. What would settle it: the last dozen lines of that step from the Actions
+page, or a token, or a local MinGW build to run under Wine.
 
 ## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 

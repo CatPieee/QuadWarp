@@ -487,6 +487,38 @@ int main(int argc, char** argv) {
         check(wPt > hPt && std::fabs(wPt - 841.89) < 0.1, "a landscape scan gets a landscape sheet");
     }
 
+    // PDF text strings: ASCII stays readable, everything else becomes UTF-16BE, which is the
+    // only form a reader decodes on its own. A file name dropped in raw used to read as mojibake.
+    {
+        check(qwPdfTextString("invoice page") == "(invoice page)", "plain ASCII stays a literal");
+        check(qwPdfTextString("a(b)\\c") == "(a\\(b\\)\\\\c)", "the three specials are escaped");
+        check(qwPdfTextString("\u4e2d\u6587") == "<FEFF4E2D6587>", "Chinese becomes UTF-16BE with a BOM");
+        check(qwPdfTextString("\U0001F600") == "<FEFFD83DDE00>", "an emoji becomes a surrogate pair");
+        check(qwPdfTextString(std::string("ok\xff")) == "<FEFF006F006BFFFD>",
+              "a byte that is not UTF-8 becomes one replacement character, not a lost name");
+        std::string err;
+        Img img(640, 480, 3);
+        for (size_t i = 0; i < img.px.size(); ++i) img.px[i] = (unsigned char)(i * 7 % 255);
+        QwPdfPage page;
+        page.w = img.w;
+        page.h = img.h;
+        page.dpi = 300;
+        const bool enc = encodeImageToMemory(img, "jpg", 85, page.jpeg);
+        QwPdfLayout fit;
+        fit.size = QW_PDF_FIT;
+        check(enc && qwWritePdfWith("/tmp/qw_zh_title.pdf", {page}, fit, "\u626b\u63cf\u4ef6", err),
+              "a PDF with a Chinese title writes");
+        std::string all;
+        if (FILE* f = fopen("/tmp/qw_zh_title.pdf", "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
+            fclose(f);
+        }
+        check(all.find("/Title <FEFF") != std::string::npos, "and the title is the hex form, not raw bytes");
+        check(all.find("/Title (") == std::string::npos, "no literal title is left behind");
+    }
+
     // Saving presets: the numbers behind the three names, and the bytes they actually produce.
     {
         check(qwQualityJpeg(QW_QUAL_HIGH) == 92, "High is 92");

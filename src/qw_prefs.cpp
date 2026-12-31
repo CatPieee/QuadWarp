@@ -8,6 +8,10 @@
 #include <map>
 #include <system_error>
 
+#ifdef _WIN32
+#  include <windows.h>
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -29,6 +33,25 @@ std::string envOr(const char* name, const char* fallback) {
     return (v && *v) ? std::string(v) : std::string();
 }
 
+#ifdef _WIN32
+// getenv hands back the environment block in the ANSI code page, so a user called "张伟" gets
+// bytes that are not UTF-8 and the config folder ends up with a mojibake name. The wide
+// environment is the only one that holds the real characters.
+std::string utf8FromWide(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return std::string();
+    std::string a((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &a[0], n, nullptr, nullptr);
+    return a;
+}
+
+std::string wideOr(const wchar_t* name) {
+    const wchar_t* v = _wgetenv(name);
+    return (v && *v) ? utf8FromWide(v) : std::string();
+}
+#endif
+
 // Each platform has its own idea of where a small config file belongs.
 }  // namespace
 
@@ -38,8 +61,8 @@ std::string qwConfigDir() {
     std::string override = envOr("QW_CONFIG_DIR", nullptr);
     if (!override.empty()) return override;
 #if defined(_WIN32)
-    std::string appdata = envOr("APPDATA", nullptr);
-    if (appdata.empty()) appdata = envOr("USERPROFILE", nullptr);
+    std::string appdata = wideOr(L"APPDATA");
+    if (appdata.empty()) appdata = wideOr(L"USERPROFILE");
     if (appdata.empty()) return ".";
     return appdata + "\\QuadWarp";
 #elif defined(__APPLE__)
@@ -69,7 +92,7 @@ void load() {
     if (s.loaded) return;
     s.loaded = true;
     s.path = qwConfigDir() + "/settings.conf";
-    std::ifstream in(s.path);
+    std::ifstream in(fs::u8path(s.path));   // a narrow path would go through the ANSI code page
     if (!in) return;                      // first run
     std::string line;
     while (std::getline(in, line)) {

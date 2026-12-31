@@ -200,6 +200,9 @@ drifts, which is what the fine-tuning is for.
 - Preview is a low-resolution fast render; the export is full precision.
 - HEIC / TIFF / WebP are supported, and phone photos are turned upright by their EXIF
   orientation.
+- Paths with Chinese (or any non-ASCII) characters work everywhere, including the PDF's
+  document title and the settings folder on Windows, where a user name with Chinese characters
+  used to land the settings in a folder with a mangled name.
 
 ## Keyboard
 

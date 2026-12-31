@@ -28,6 +28,7 @@ magnifier). The list splits into four groups:
 | 1.5.2 | Magnetic corners with a Cmd/Ctrl override, a magnet that lets go when fought, brackets as feedback |
 | 1.6.0 | Cleanup (Original / Grayscale / Black & white / Shadow off) on preview *and* file, multi-page PDF, 300 dpi written into PNG and JPEG |
 | 1.7.0 | Refine (straighten ±6°, trim the margin) on preview *and* file, PDF on A4 / Letter with an 18 pt margin or the scan's own size, PDF info dictionary (Title / Producer / CreationDate), file size in the status line after a save |
+| 1.7.3 | Paths that are not ASCII come out right everywhere: the PDF Title is written as UTF-16BE instead of raw bytes (a Chinese file name used to read as mojibake in every viewer), and on Windows the settings folder comes from the wide environment while the settings and the progress ledger are read through wide paths, not the ANSI code page |
 | 1.7.2 | Page list before the PDF: move a page up or down, take one out, put it back (`⌥⌘↑ ↓ ⌫ Z` on macOS), on a list that never touches the files on disk; macOS PDF status line no longer mangles non-ASCII paths |
 | 1.7.1 | Saving preset in words (High / Balanced / Small, JPEG 92 / 82 / 70) as a saved setting, `q` steps it on all three platforms, **Process ▸ Quality** on macOS, and the status line names the preset it wrote with |
 

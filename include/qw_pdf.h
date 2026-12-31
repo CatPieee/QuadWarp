@@ -29,6 +29,12 @@ struct QwPdfPage {
     int dpi = 300;                     // decides the page size; 0 or less falls back to 300
 };
 
+// A PDF text string, ready to be spliced after a key: plain ASCII goes in as a literal with the
+// three characters that need escaping escaped, anything beyond that becomes a hex string of
+// UTF-16BE with a BOM. PDF has no UTF-8 in that slot, and a file name dropped in raw comes out
+// as mojibake in every reader -- which is what a Chinese scan title used to look like.
+std::string qwPdfTextString(const std::string& utf8);
+
 // Write `pages` to `path` in order. Returns false and fills `err` if the file cannot be
 // written; an empty page list is refused rather than producing a PDF no viewer will open.
 bool qwWritePdf(const char* path, const std::vector<QwPdfPage>& pages, std::string& err);

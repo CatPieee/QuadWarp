@@ -33,7 +33,7 @@ void load() {
     Store& s = store();
     if (s.loaded) return;
     s.loaded = true;
-    std::ifstream in(filePath());
+    std::ifstream in(fromUtf8(filePath()));
     if (!in) return;                          // first run
     std::string line;
     while (std::getline(in, line)) {
@@ -50,7 +50,7 @@ void save() {
     Store& s = store();
     std::error_code ec;
     fs::create_directories(fromUtf8(qwConfigDir()), ec);
-    std::ofstream out(filePath(), std::ios::binary | std::ios::trunc);
+    std::ofstream out(fromUtf8(filePath()), std::ios::binary | std::ios::trunc);
     if (!out) return;
     for (const auto& kv : s.kv) out << kv.first << '\t' << kv.second << '\n';
 }

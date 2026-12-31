@@ -34,6 +34,66 @@ void qwPdfSheet(int size, int imgW, int imgH, double& wPt, double& hPt) {
     if (imgW > imgH && wPt < hPt) std::swap(wPt, hPt);   // landscape scan, landscape sheet
 }
 
+std::string qwPdfTextString(const std::string& utf8) {
+    bool plain = !utf8.empty();
+    for (unsigned char c : utf8)
+        if (c < 32 || c > 126) { plain = false; break; }
+
+    char buf[16];
+    if (plain) {
+        std::string out = "(";
+        for (unsigned char c : utf8) {
+            if (c == '(' || c == ')' || c == '\\') out += '\\';
+            out += (char)c;
+        }
+        return out + ")";
+    }
+
+    // Decode UTF-8 to code points, then write UTF-16BE as hex. A byte that does not decode
+    // becomes U+FFFD rather than being dropped: a mangled name should look mangled once, not
+    // collapse into a different name.
+    std::string out = "<FEFF";
+    size_t i = 0;
+    while (i < utf8.size()) {
+        const unsigned char b = (unsigned char)utf8[i];
+        unsigned cp = 0xFFFD;
+        size_t len = 1;
+        if (b < 0x80) {
+            cp = b;
+        } else if ((b & 0xE0) == 0xC0) {
+            len = 2;
+            cp = b & 0x1Fu;
+        } else if ((b & 0xF0) == 0xE0) {
+            len = 3;
+            cp = b & 0x0Fu;
+        } else if ((b & 0xF8) == 0xF0) {
+            len = 4;
+            cp = b & 0x07u;
+        }
+        if (len > 1) {
+            bool seq = i + len <= utf8.size();
+            for (size_t k = 1; seq && k < len; k++) {
+                const unsigned char k2 = (unsigned char)utf8[i + k];
+                if ((k2 & 0xC0) != 0x80) seq = false;
+                else cp = (cp << 6) | (k2 & 0x3Fu);
+            }
+            if (!seq || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+                cp = 0xFFFD;
+                len = 1;
+            }
+        }
+        if (cp <= 0xFFFFu) {
+            std::snprintf(buf, sizeof buf, "%04X", cp);
+        } else {
+            const unsigned v = cp - 0x10000u;
+            std::snprintf(buf, sizeof buf, "%04X%04X", 0xD800u + (v >> 10), 0xDC00u + (v & 0x3FFu));
+        }
+        out += buf;
+        i += len;
+    }
+    return out + ">";
+}
+
 bool qwWritePdfWith(const char* path, const std::vector<QwPdfPage>& pages, const QwPdfLayout& layout,
                     const char* title, std::string& err) {
     err.clear();
@@ -70,20 +130,6 @@ bool qwWritePdfWith(const char* path, const std::vector<QwPdfPage>& pages, const
 
     // Document info: a reader shows the title, and "who made this" is worth being honest about.
     {
-        auto pdfString = [](const std::string& in) {
-            std::string out = "(";
-            for (unsigned char c : in) {
-                if (c == '(' || c == ')' || c == '\\') out += '\\';
-                if (c < 32 || c > 126) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof buf, "\\%03o", c);
-                    out += buf;
-                } else {
-                    out += (char)c;
-                }
-            }
-            return out + ")";
-        };
         time_t now = time(nullptr);
         struct tm tmv;
 #ifdef _WIN32
@@ -96,7 +142,7 @@ bool qwWritePdfWith(const char* path, const std::vector<QwPdfPage>& pages, const
                       tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min,
                       tmv.tm_sec);
         objStart(3);
-        body += "<< /Title " + pdfString(title && *title ? title : "QuadWarp scan") +
+        body += "<< /Title " + qwPdfTextString(title && *title ? title : "QuadWarp scan") +
                 " /Producer (QuadWarp) /Creator (QuadWarp) /CreationDate (" + date + ") >>\nendobj\n";
     }
 

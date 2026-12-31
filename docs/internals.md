@@ -233,6 +233,19 @@ it, leaving `marginPt` (18) all round. `qwPdfSheet()` is the pure geometry helpe
 The info dictionary carries the file's base name as Title, plus Producer, Creator and
 CreationDate, so a viewer shows the page name instead of "Untitled".
 
+`qwPdfTextString()` builds every one of those strings. A PDF text string is either a literal in
+PDFDocEncoding or a hex string of UTF-16BE with a BOM, and there is no UTF-8 in that slot: raw
+UTF-8 bytes handed to the literal form read as mojibake in every viewer, which is what a Chinese
+file name did to the Title. So printable ASCII stays a literal (with `(` `)` `\\` escaped) and
+anything else is decoded from UTF-8, re-encoded as UTF-16BE and written as `<FEFF...>` — a byte
+that does not decode becomes U+FFFD rather than disappearing.
+
+The same rule bit the Windows side of the settings: `getenv("APPDATA")` returns ANSI, so a user
+with a Chinese name got a config folder with a mojibake name, and `std::ifstream(std::string)`
+reads a narrow path through the ANSI code page as well. `qwConfigDir()` now asks the wide
+environment (`_wgetenv`) and converts to UTF-8, and settings and the progress ledger are read
+through `fs::u8path`.
+
 `encodeImageToMemory(img, "jpg", quality, out)` is what feeds it: ImageIO into a
 `CFMutableData` on macOS, `stbi_write_jpg_to_func` elsewhere. Both back ends of `saveImageFile`
 also take a `dpi` argument now — ImageIO writes it as a property, the portable PNG path builds

@@ -26,7 +26,23 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
+        if: runner.os != 'Windows'
         run: cmake --build build --config Release -j 4
+
+      # The compile errors from MSVC are only in the job log, which GitHub will not hand out
+      # without admin rights; lifting them into annotations makes them readable from the API.
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = cmake --build build --config Release -j 4 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -ne 0) {
+            ($out -split "`n" | Where-Object { $_ -match 'error C\d+|error LNK\d+|error :|fatal error' } |
+              Select-Object -First 12) | ForEach-Object { Write-Output "::error::$($_.Trim())" }
+          }
+          exit $code
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure

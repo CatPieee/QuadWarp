@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,33 @@ static void check(bool ok, const char* what) {
     printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok) ++gFails;
 }
+
+// Scratch files and reading them back, in a way that is the same on every platform.
+//
+// Two Windows-only traps live here, both of them in the test, not in the app:
+//   * "C:\\tmp" does not exist on a CI runner, so a hard-coded "/tmp" silently fails to write.
+//     fs::temp_directory_path() is /tmp on POSIX and %TEMP% on Windows.
+//   * the name of a result carries a suffix in the language the app is set to ("_校正"), which is
+//     UTF-8. A narrow fopen goes through the ANSI code page on Windows and misses the file, so
+//     everything is read through fs::u8path instead.
+static std::string scratchPath(const char* name) {
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec);
+    if (ec || dir.empty()) dir = fs::current_path();
+    fs::create_directories(dir, ec);
+    return (dir / name).u8string();
+}
+
+static std::string readAllBytes(const std::string& utf8Path) {
+    std::string all;
+    std::ifstream in(fs::u8path(utf8Path), std::ios::binary);
+    if (!in) return all;
+    char buf[4096];
+    while (in.read(buf, sizeof buf) || in.gcount() > 0)
+        all.append(buf, (size_t)in.gcount());
+    return all;
+}
+
 
 // One full pass: load, four clicks, warp, check the exported name. `suffix` is the
 // expected export suffix in the active language.
@@ -507,14 +535,7 @@ static void exportPass(const char* sample) {
     if (wrotePdf) {
         check(fs::exists(fs::u8path(pdf)), "the PDF file is there");
         check(pdf.size() > 4 && pdf.substr(pdf.size() - 4) == ".pdf", "and it is named as a PDF");
-        FILE* f = fopen(pdf.c_str(), "rb");
-        std::string head;
-        if (f) {
-            char buf[64] = {0};
-            fread(buf, 1, sizeof buf - 1, f);
-            fclose(f);
-            head = buf;
-        }
+        const std::string head = readAllBytes(pdf);
         check(head.rfind("%PDF", 0) == 0, "and it starts with a PDF header");
         std::error_code ec;
         fs::remove(fs::u8path(pdf), ec);
@@ -615,13 +636,7 @@ static void pagePass(const char* sample) {
 
     // what the list says is what the PDF gets
     auto pdfPages = [](const std::string& file) {
-        std::string all;
-        if (FILE* f = fopen(file.c_str(), "rb")) {
-            char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-            fclose(f);
-        }
+        const std::string all = readAllBytes(file);
         const size_t at = all.find("/Count ");
         if (at == std::string::npos) return -1;
         return atoi(all.c_str() + at + 7);

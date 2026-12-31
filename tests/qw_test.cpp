@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <string>
+#include <fstream>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -35,6 +36,32 @@ static int fails = 0;
 static void check(bool ok, const char* what) {
     printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok) fails++;
+}
+
+// Scratch files and reading them back, in a way that is the same on every platform.
+//
+// Two Windows-only traps live here, both of them in the test, not in the app:
+//   * "C:\\tmp" does not exist on a CI runner, so a hard-coded "/tmp" silently fails to write.
+//     fs::temp_directory_path() is /tmp on POSIX and %TEMP% on Windows.
+//   * the name of a result carries a suffix in the language the app is set to ("_校正"), which is
+//     UTF-8. A narrow fopen goes through the ANSI code page on Windows and misses the file, so
+//     everything is read through fs::u8path instead.
+static std::string scratchPath(const char* name) {
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec);
+    if (ec || dir.empty()) dir = fs::current_path();
+    fs::create_directories(dir, ec);
+    return (dir / name).u8string();
+}
+
+static std::string readAllBytes(const std::string& utf8Path) {
+    std::string all;
+    std::ifstream in(fs::u8path(utf8Path), std::ios::binary);
+    if (!in) return all;
+    char buf[4096];
+    while (in.read(buf, sizeof buf) || in.gcount() > 0)
+        all.append(buf, (size_t)in.gcount());
+    return all;
 }
 
 static Img makeTestImage() {
@@ -346,18 +373,13 @@ int main(int argc, char** argv) {
 
         std::string err;
         std::vector<QwPdfPage> none;
-        check(!qwWritePdf("/tmp/qw_no_pages.pdf", none, err), "an empty PDF is refused");
+        const std::string emptyPath = scratchPath("qw_no_pages.pdf");
+        check(!qwWritePdf(emptyPath.c_str(), none, err), "an empty PDF is refused");
 
-        const bool wrote = qwWritePdf("/tmp/qw_two_pages.pdf", pages, err);
+        const std::string pdfPath = scratchPath("qw_two_pages.pdf");
+        const bool wrote = qwWritePdf(pdfPath.c_str(), pages, err);
         check(wrote, "two pages are written");
-        FILE* f = fopen("/tmp/qw_two_pages.pdf", "rb");
-        std::string all;
-        if (f) {
-            char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-            fclose(f);
-        }
+        const std::string all = readAllBytes(pdfPath);
         check(all.rfind("%PDF-1.4", 0) == 0, "PDF starts with a version header");
         check(all.find("/Count 2") != std::string::npos, "PDF says it has two pages");
         check(all.find("%%EOF") != std::string::npos, "PDF ends with the EOF marker");
@@ -372,10 +394,11 @@ int main(int argc, char** argv) {
     {
         Img p(64, 64, 3);
         for (size_t i = 0; i < p.px.size(); ++i) p.px[i] = (unsigned char)(i % 255);
-        const bool wrote = saveImageFile(p, "/tmp/qw_dpi.png", 95, 300);
+        const std::string dpiPath = scratchPath("qw_dpi.png");
+        const bool wrote = saveImageFile(p, dpiPath.c_str(), 95, 300);
         check(wrote, "PNG with a resolution is written");
         if (wrote) {
-            Img back = loadImageFile("/tmp/qw_dpi.png");
+            Img back = loadImageFile(dpiPath.c_str());
             check(back.ok() && back.w == 64, "a PNG with pHYs still opens");
         }
     }
@@ -467,14 +490,9 @@ int main(int argc, char** argv) {
         a4.size = QW_PDF_A4;
         a4.marginPt = 18;
         std::string err;
-        check(qwWritePdfWith("/tmp/qw_a4.pdf", one, a4, "invoice page", err), "A4 export writes");
-        std::string all;
-        if (FILE* f = fopen("/tmp/qw_a4.pdf", "rb")) {
-            char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-            fclose(f);
-        }
+        const std::string a4Path = scratchPath("qw_a4.pdf");
+        check(qwWritePdfWith(a4Path.c_str(), one, a4, "invoice page", err), "A4 export writes");
+        std::string all = readAllBytes(a4Path);
         check(all.find("/MediaBox [0 0 595.28 841.89]") != std::string::npos,
               "the page is A4 in points");
         check(all.find("/Title (invoice page)") != std::string::npos, "the title reaches the info dictionary");
@@ -580,15 +598,10 @@ int main(int argc, char** argv) {
         const bool enc = encodeImageToMemory(img, "jpg", 85, page.jpeg);
         QwPdfLayout fit;
         fit.size = QW_PDF_FIT;
-        check(enc && qwWritePdfWith("/tmp/qw_zh_title.pdf", {page}, fit, "\u626b\u63cf\u4ef6", err),
+        const std::string zhTitlePath = scratchPath("qw_zh_title.pdf");
+        check(enc && qwWritePdfWith(zhTitlePath.c_str(), {page}, fit, "\u626b\u63cf\u4ef6", err),
               "a PDF with a Chinese title writes");
-        std::string all;
-        if (FILE* f = fopen("/tmp/qw_zh_title.pdf", "rb")) {
-            char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-            fclose(f);
-        }
+        const std::string all = readAllBytes(zhTitlePath);
         check(all.find("/Title <FEFF") != std::string::npos, "and the title is the hex form, not raw bytes");
         check(all.find("/Title (") == std::string::npos, "no literal title is left behind");
     }

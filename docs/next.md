@@ -15,7 +15,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | **done, 1.7.5** |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 | 6 | Page keys where there is no page list (Windows, Linux) | M | model side yes, the two windows only by CI compile | **done, 1.7.8** |
-| 7 | Windows CI has been red at the Test step since 2026-12-30 | S | no — needs the log | open; Wine repro in progress, see the note |
+| 7 | Windows CI has been red at the Test step since 2026-12-30 | S | yes — under Wine, see the note | **done, 1.7.10** |
 
 ## Definition of done, for every item
 
@@ -129,27 +129,32 @@ drops the page (file still on disk) and the row is then out of the PDF, `Alt+Z` 
 old place. 176 PASS / 0 FAIL. The two front ends are still compile-and-read only, as with 1.7.5 —
 the Win32 and X11 key mapping is only exercised by the CI build.
 
-## 7. The Windows test failure — open, needs the log
+## 7. The Windows test failure — done (1.7.10)
 
-Every run since 2026-12-30 fails at the `windows-latest` **Test** step while `ubuntu-latest` passes
-the same two test binaries against the same stb backend; one real cause was found and fixed in 1.7.6
-(the grayscale assertion asked for one channel, which stb's JPEG writer cannot produce), and the
-Ubuntu job went green. Windows still fails, so there is a second, Windows-only cause.
+**What it was.** Two bugs, both in the tests, both invisible on macOS and Linux. First, every scratch
+file was a hard-coded `"/tmp/..."`, and on Windows a path starting with a slash means "the root of
+the drive I am on" — `C:\tmp`, which no runner has, so the write failed and the assertion that read
+it back failed with it. Second, every read-back used a narrow `fopen` on a UTF-8 path: the result
+name carries the language's suffix (`before_校正.pdf`), and Windows resolves a narrow name through
+the ANSI code page, so a file that `fs::u8path` wrote was simply not there for `fopen`. The first one
+was never reachable from Wine (`Z:\tmp` exists), the second one was reproduced exactly.
 
-The job log cannot be read from here: the Actions log endpoint wants repository admin rights, and
-`gh` is not installed. What would settle it: the last dozen lines of that step from the Actions
-page, or a token, or a local MinGW build to run under Wine.
+**How it was found.** No job log was available (the Actions log endpoint wants repository admin
+rights, `gh` is not installed), so the two test binaries were cross-compiled for Win32 with
+`x86_64-w64-mingw32-g++` on the Linux build box and run under Wine. That gave the four failing
+assertions by name in one run: 174 PASS, 4 FAIL, all four in the PDF read-back.
 
-**Where the Wine route stands (2026-12-31).** The build box (`vm`) is Ubuntu 22.04 with passwordless
-sudo, and its `apt` was pointed at `archive.ubuntu.com`, which answers 503 from there; switching
-`/etc/apt/sources.list` to `mirrors.aliyun.com` fixed the index and `apt-get update` now runs clean.
-`g++-mingw-w64-x86-64` (the full `mingw-w64` metapackage also pulls the i686 half, which is not
-needed) is downloading at roughly a few hundred KB/s, so the cross compiler was not usable inside
-the hour. Next step once it lands: cross-compile `qw_test` and `qw_ui_test` for Win32, `apt-get
-install wine64`, run them under Wine, and read the failing assertion directly. That is the same
-binary stb backend and the same C++ as the Windows job, so a repro there is worth more than guessing.
-Note for next time: kill a stuck `apt-get` before starting another — the dpkg frontend lock makes
-every later install fail instantly.
+**The fix.** `scratchPath()` (from `fs::temp_directory_path()`) and `readAllBytes()` (through
+`fs::u8path` + `std::ifstream`) at the top of each test file, used everywhere a path or a read-back
+appeared. Under Wine afterwards: `qw_test` 90 PASS, `qw_ui_test` 178 PASS, both exit 0. macOS and the
+Linux box stayed green.
+
+**Repro recipe, for next time.** On a Linux box: `apt-get install g++-mingw-w64-x86-64 wine64`
+(the archive mirror may answer 503; `mirrors.aliyun.com` works), then
+`cmake -B build-win -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
+-DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" -DQUADWARP_BUILD_TESTS=ON
+-DQUADWARP_BUILD_GUI=OFF` and `wine64-stable build-win/qw_ui_test.exe examples/before.jpg`. The
+`-static` matters: otherwise the exe wants `libwinpthread-1.dll` and Wine exits 53 with no output.
 
 ## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 

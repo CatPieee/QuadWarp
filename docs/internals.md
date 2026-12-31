@@ -349,6 +349,19 @@ the bytes and splices a `pHYs` chunk after IHDR (with its own CRC32, since stb w
 
 ## Tests
 
+Both test binaries are meant to run on Windows as well, and for a long time they did not: the
+Windows job was red at the `Test` step while the same two binaries passed on Linux and macOS. The
+cause was in the tests, not the app, and it came in two parts. Every scratch file was a hard-coded
+`"/tmp/..."`, and a path that starts with a slash on Windows means "the root of the drive I happen
+to be on", which on a runner is a `C:\\tmp` that does not exist — the write fails, the assertion that
+reads it back fails. And every read-back used a narrow `fopen(path.c_str(), "rb")` on a path that is
+UTF-8: the result name carries the language's suffix (`before_校正.pdf`), and Windows resolves a
+narrow name through the ANSI code page, so the file written by `fs::u8path` was invisible to
+`fopen`. Both are now one pair of helpers at the top of each test file — `scratchPath()` from
+`fs::temp_directory_path()`, `readAllBytes()` through `fs::u8path` + `std::ifstream`. Verified by
+cross-compiling with MinGW and running under Wine: before, `qw_ui_test` reported 174 PASS / 4 FAIL,
+all four in the PDF read-back; after, both binaries are green.
+
 Algorithm regression test (ordering, warp colours, corner-order independence, antialiasing
 on downscale, detection on a real sample):
 

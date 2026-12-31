@@ -3,7 +3,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-VER="1.5.1"
+VER=$(sed -n 's/^project(QuadWarp VERSION \([0-9.]*\) .*/\1/p' "$ROOT/CMakeLists.txt")
 APP_NAME="QuadWarp"
 APP="$ROOT/QuadWarp.app"
 OUT_DIR="$ROOT/dist"

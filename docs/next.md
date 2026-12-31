@@ -18,6 +18,8 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 7 | Windows CI has been red at the Test step since 2026-12-30 | S | yes — under Wine, see the note | **done, 1.7.10** |
 | 8 | Remember the corners of an image it has already seen | M | yes | **done, 1.8.0** |
 | 9 | Save As: pick the folder, the name and the format, once | S/M | model yes, the Windows dialog by compile | **done, 1.8.0** |
+| 10 | Undo a save: put the previous version of a file back | S | yes | open |
+| 11 | A scan job that survives closing the app | M | yes | open |
 
 ## Definition of done, for every item
 
@@ -243,6 +245,46 @@ the suggested rect and rebuilding fonts.
 
 **Assertions.** None possible on macOS. What can be done here: a compile-only check through CI, a
 careful read of every `CreateFont`/`MoveWindow`, and a request for one screenshot from you at 150%.
+
+## 10. Undo a save — open
+
+**Why.** Undo covers the corners, not the files. Batch work at speed produces the occasional wrong
+page — four corners on the wrong photograph, Refine left on straighten, the wrong quality — and the
+result is already written next to the source, with the row ticked. Today the way back is to notice
+in the list, remember what the file looked like, and redo it by hand; on a 300-page job that is a
+real cost. Every scanner app of this kind lets a page be redone.
+
+**Shape.** Keep one generation, not a history: when a save overwrites an existing result (the same
+`<name>_rectified` path), move the old bytes to `<name>_rectified.bak` before writing, and record the
+page in the ledger as "redoable". A **Redo this page** command (`⌥⌘R` on macOS, `Alt+R` in the two
+window builds) then loads the source again with the corners from item #8, optionally warps straight
+away, and writes it back, swapping the `.bak` for the new bytes so the command can be pressed twice.
+The `.bak` is dropped when the next page is saved or when the task is closed — one generation, no
+piling up. A Save As never produces a `.bak`: it does not overwrite anything the app owns.
+
+**Verify.** `qw_ui_test`: save a page twice with a different Refine setting, the second save leaves a
+`.bak` holding the first bytes; the redo command restores the first state and the `.bak` holds the
+second, so it works both ways; closing the task removes the `.bak`; a Save As over an existing file
+creates none. macOS side: the menu item appears only when there is something to redo.
+
+## 11. A scan job that survives closing the app — open
+
+**Why.** The page list is this session's, so closing the window throws away the order of a 300-page
+book that took an hour to arrange — and the ledger only remembers "done", not "in this PDF, on page
+7". Reopening the folder rebuilds the list from `_results` in save order, which is not the order that
+was chosen. Resuming a job across days means the arranging has to start over.
+
+**Shape.** Write the job next to the ledger: a `job.txt` holding the page list as result paths in
+order, the removed ones with their positions, the PDF sheet and the quality preset. Written on
+`newTask`, on close and after every page operation (it is a few hundred bytes; no need for anything
+cleverer). On opening a folder, if the job's paths are all still on disk, offer it — "Continue the job
+you left (23 pages)" — instead of rebuilding from `_results`; any path that has since been deleted is
+dropped with one line in the status. `New task` clears it, like everything else.
+
+**Verify.** `qw_ui_test`: arrange four pages into a non-save order, drop one, write the job, read it
+back, the order and the removed position survive; delete one result and the loaded job drops exactly
+that page and keeps the rest. macOS: closing and reopening the app on the same folder shows the same
+list.
 
 ## 5. OCR and searchable PDF — parked
 

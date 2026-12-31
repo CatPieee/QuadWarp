@@ -353,6 +353,7 @@ bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     _results.clear();
     // Whatever was finished earlier comes back ticked: the record outlives the session.
     _listDone.assign(paths.size(), 0);
+    _rowPage.assign(paths.size(), -1);   // a new batch starts with no pages
     int firstOpen = 0;
     for (size_t i = 0; i < paths.size(); i++) {
         if (!qwProgressDone(paths[i])) continue;
@@ -473,6 +474,7 @@ void QwUi::newTask() {
     _panX = _panY = 0;
     _hasPrev = false;
     _results.clear();
+    _rowPage.assign(_list.size(), -1);
     setStatus(T("New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard"));
 }
 
@@ -807,7 +809,12 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
         return false;
     }
     savedPath = p;
-    if (_results.size() < 400) _results.push_back(p);
+    if (_results.size() < 400) {
+        _results.push_back(p);
+        if (_rowPage.size() != _list.size()) _rowPage.assign(_list.size(), -1);
+        if (_listSel >= 0 && _listSel < (int)_rowPage.size())
+            _rowPage[(size_t)_listSel] = (int)_results.size() - 1;
+    }
     if (!_path.empty()) qwProgressMark(_path, p);   // survives a restart
     qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
     qwPrefFlush();
@@ -853,6 +860,10 @@ bool QwUi::removePage(int i) {
     // The places of the pages still waiting to come back have shifted by one.
     for (auto& r : _removed)
         if (r.first > i) r.first -= 1;
+    for (auto& page : _rowPage) {
+        if (page == i) page = -1;             // that row is out of the PDF now
+        else if (page > i) page -= 1;         // and everything after it moved up
+    }
     _dirty = true;
     char msg[256];
     snprintf(msg, sizeof msg, T("Removed from the PDF (%d pages left)"), (int)_results.size());
@@ -868,6 +879,11 @@ bool QwUi::movePage(int from, int to) {
     const std::string path = _results[(size_t)from];
     _results.erase(_results.begin() + from);
     _results.insert(_results.begin() + to, path);
+    for (auto& page : _rowPage) {              // the rows follow the page they made
+        if (page == from) page = to;
+        else if (from < to && page > from && page <= to) page -= 1;
+        else if (to < from && page >= to && page < from) page += 1;
+    }
     _dirty = true;
     char msg[256];
     snprintf(msg, sizeof msg, T("Moved to page %d of %d"), to + 1, n);
@@ -877,13 +893,24 @@ bool QwUi::movePage(int from, int to) {
 
 int QwUi::pageOfRow(int row) const {
     if (row < 0 || row >= (int)_list.size()) return -1;
-    // The same ledger the batch list is rebuilt from: a row's finished result is the page it
-    // stands for. Paths are unique because every save picks a name that does not exist yet.
-    std::string out;
-    if (!qwProgressDone(_list[(size_t)row], &out) || out.empty()) return -1;
-    for (size_t k = 0; k < _results.size(); k++)
-        if (_results[k] == out) return (int)k;
-    return -1;
+    if ((int)_rowPage.size() != (int)_list.size()) return -1;   // not built yet: no page
+    const int page = _rowPage[(size_t)row];
+    return (page >= 0 && page < (int)_results.size()) ? page : -1;
+}
+
+// The page a row stands for is the result recorded for it in the progress ledger, found in
+// _results. It is computed on the events that can change the answer (a save, a removal, a move,
+// a restore) and cached, because the batch list draws every row on every frame and the ledger
+// falls back to scanning the folder when it has no entry.
+void QwUi::recomputeRowPages() {
+    _rowPage.assign(_list.size(), -1);
+    for (int i = 0; i < (int)_list.size(); i++) {
+        if (!listDone(i)) continue;     // never saved: no page, and no reason to look
+        std::string out;
+        if (!qwProgressDone(_list[(size_t)i], &out) || out.empty()) continue;
+        for (size_t k = 0; k < _results.size(); k++)
+            if (_results[k] == out) { _rowPage[(size_t)i] = (int)k; break; }
+    }
 }
 
 void QwUi::restorePages() {
@@ -899,6 +926,7 @@ void QwUi::restorePages() {
     }
     const int back = (int)_removed.size();
     _removed.clear();
+    recomputeRowPages();      // the rows that were out of the PDF are back in it
     _dirty = true;
     char msg[256];
     snprintf(msg, sizeof msg, T("All %d pages are back"), back);
@@ -1480,9 +1508,15 @@ void QwUi::drawSidebar(std::vector<QwCmd>& out) {
             if (base.size() > 1) name = base + "..." + ext;
         }
         text(textX, y + 10, name.c_str(), 12.f, C().sideText, 0);
-        char sub[64];
-        if (listDone(i)) snprintf(sub, sizeof sub, "%s", T("done"));
-        else snprintf(sub, sizeof sub, "%d / %d", i + 1, total);
+        char sub[96];
+        if (listDone(i)) {
+            const int page = pageOfRow(i);
+            // The PDF can be in a different order than the list, so say where this row landed
+            if (page >= 0) snprintf(sub, sizeof sub, T("done · p.%d"), page + 1);
+            else snprintf(sub, sizeof sub, "%s", T("done"));
+        } else {
+            snprintf(sub, sizeof sub, "%d / %d", i + 1, total);
+        }
         text(textX, y + 30, sub, 10.5f, listDone(i) ? C().sideOk : C().sideSub, 0);
         if (listDone(i)) {   // a tick at the right edge, in the same green
             const float cx = _rList.x + _rList.w - 20, cy = y + rowH * 0.5f;

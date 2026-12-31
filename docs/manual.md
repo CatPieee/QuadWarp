@@ -313,6 +313,11 @@ The status line counts what is left — "Removed from the PDF (1 page left)", "M
 of this session's PDF (an older result already on disk, say) answer "that row is not in this PDF"
 instead of silently doing nothing.
 
+A finished row says which page it took: **done · p.3** means that file is page 3 of the PDF you are
+about to export, which is not always the row's own place in the list — move pages and the numbers
+follow. A plain "done" means the file is saved but is not part of this PDF (it came from an earlier
+session, or its page was taken out).
+
 The two window builds have no page list to click in, so the same four operations are on the keyboard
 and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that row's page one place,
 **Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a

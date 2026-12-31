@@ -1386,6 +1386,7 @@ static int qwQualityPref(void) {
 - (int)pdfSize;
 - (int)quality;
 - (void)cycleQuality:(id)sender;
+- (NSString*)resultPathForRow:(NSInteger)row;
 - (NSString*)selectedResultPath;
 - (NSInteger)selectedPageIndex;
 - (void)moveSelectedPageBy:(NSInteger)delta;
@@ -2492,12 +2493,16 @@ static BOOL systemPrefersDark(void) {
 
 // The result file behind the selected row, if this session made one. A row finished in an
 // earlier run has a result on disk but no page here, because this PDF is this session's work.
-- (NSString*)selectedResultPath {
-    if (_selIdx < 0 || _selIdx >= (NSInteger)_files.count) return nil;
+- (NSString*)resultPathForRow:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)_files.count) return nil;
     std::string out;
-    if (!qwProgressDone(_files[(NSUInteger)_selIdx].fileSystemRepresentation, &out)) return nil;
+    if (!qwProgressDone(_files[(NSUInteger)row].fileSystemRepresentation, &out)) return nil;
     if (out.empty()) return nil;
     return [NSString stringWithUTF8String:out.c_str()];
+}
+
+- (NSString*)selectedResultPath {
+    return [self resultPathForRow:_selIdx];
 }
 
 - (NSInteger)selectedPageIndex {
@@ -2925,9 +2930,20 @@ static BOOL systemPrefersDark(void) {
     NSString* fname = path.lastPathComponent;
     cell.name.stringValue = fname;
     cell.name.textColor = done ? COL(qwColors().muted) : TEXT_ON(qwColors().appBg);
-    cell.sub.stringValue = done ? TL("done")
-                                : [NSString stringWithFormat:TL("%ld / %lu"),
-                                   (long)(row + 1), (unsigned long)_files.count];
+    // "done" plus the place this row's page takes in the PDF: the list order and the PDF order
+    // can differ once pages are moved, so the number is the answer to "where did this one go".
+    NSString* sub = nil;
+    if (done) {
+        NSString* res = [self resultPathForRow:row];
+        const NSInteger page = res ? (NSInteger)[_pdfPages indexOfObject:res] : (NSInteger)NSNotFound;
+        sub = (page != (NSInteger)NSNotFound)
+                  ? [NSString stringWithFormat:TL("done · p.%d"), (int)(page + 1)]
+                  : TL("done");
+    } else {
+        sub = [NSString stringWithFormat:TL("%ld / %lu"), (long)(row + 1),
+                                         (unsigned long)_files.count];
+    }
+    cell.sub.stringValue = sub;
     cell.sub.textColor = done ? COL(qwColors().sideOk) : COL(qwColors().muted);
     cell.thumb.image = [self thumbnailFor:path];
     cell.toolTip = path;

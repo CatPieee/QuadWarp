@@ -695,6 +695,18 @@ static void pageKeyPass(const char* sample) {
           "each row knows which page it made");
     check(ui.pageOfRow(-1) == -1 && ui.pageOfRow(9) == -1, "and a row that is not there knows none");
 
+    // The batch list says which page a finished row took, so a moved page can be found again.
+    auto rowSays = [&ui](int page) {
+        std::vector<QwCmd> cmds;
+        ui.build(cmds);
+        char want[96];
+        snprintf(want, sizeof want, T("done · p.%d"), page);
+        for (const auto& c : cmds)
+            if (c.kind == QW_TEXT && c.text.find(want) != std::string::npos) return true;
+        return false;
+    };
+    check(rowSays(3), "a finished row says which page it takes in the PDF");
+
     // Alt+↑ on the last row: the page follows that row, the order changes
     ui.selectIndex(2, err);
     check(ui.selectedPage() == 2, "the selected row is page three");
@@ -703,6 +715,7 @@ static void pageKeyPass(const char* sample) {
     check(*ui.pageAt(0) == p0 && *ui.pageAt(1) == p2 && *ui.pageAt(2) == p1,
           "Alt+Up moves that page one place up");
     check(ui.pageOfRow(2) == 1, "and the row still knows which page is its own");
+    check(rowSays(2) && rowSays(3), "the list numbers follow the move");
 
     // Alt+↓ walks it back down, and stops at the end instead of wrapping
     ui.key(QW_KEY_PAGE_DOWN, false);

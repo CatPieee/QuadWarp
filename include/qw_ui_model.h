@@ -276,6 +276,10 @@ private:
     std::vector<std::string> _list;   // batch: files to work through, in list order
     std::vector<char> _listDone;
     std::vector<std::string> _results;   // files this session wrote, in the order it wrote them
+    // Which page each row stands for, kept by the three edits (save / remove / move) so that
+    // drawing a row does not have to ask the ledger and hit the disk once per frame.
+    std::vector<int> _rowPage;
+    void recomputeRowPages();
     std::vector<std::pair<int, std::string>> _removed;   // pages taken out of the PDF, with their place
     struct Thumb { Img img; int state = 0; };   // 0 not tried, 1 ready, 2 unreadable
     std::vector<Thumb> _thumbs;

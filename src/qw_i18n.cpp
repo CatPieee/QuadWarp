@@ -87,6 +87,7 @@ const Entry kTable[] = {
     {"Moved to page %d of %d", "已移到第 %d 页（共 %d 页）"},
     {"All %d pages are back", "已恢复 %d 页"},
     {"That row is not in this PDF", "这一行不在本次 PDF 里"},
+    {"done · p.%d", "已完成 · 第 %d 页"},
     {"That page is already first", "这一页已经在最前面"},
     {"That page is already last", "这一页已经在最后面"},
     {"No pages to bring back", "没有可恢复的页"},

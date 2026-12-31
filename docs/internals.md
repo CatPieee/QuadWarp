@@ -294,6 +294,16 @@ the command reports "that row is not in this PDF". The keys are model-level enum
 macOS side keeps its own menu items, because a list is a view concern and the shared model has no
 view.
 
+Two small consequences of the list being editable: the row subtitle carries the page number
+("done · p.3"), and `pageOfRow` cannot afford to ask the ledger every frame — `qwProgressDone` falls
+back to scanning the folder when it has no entry, which at 60 fps across a hundred rows is a lot of
+directory walks. So the answer is cached in `_rowPage`, one int per row, and the four events that can
+change it update it directly: a save sets the row's page to the new last page, `removePage` clears
+that row and shifts the ones after it down, `movePage` permutes the entries the same way it permutes
+`_results`, and `restorePages` recomputes from the ledger because the pages came back at remembered
+places. macOS keeps the same information independently in `_pdfPages`, and its table cell asks
+`resultPathForRow:` for the row's result and looks it up there.
+
 Windows and Linux have no list UI to hang a menu on, so 1.7.8 put the four operations in the model
 as keys — `QW_KEY_PAGE_UP`, `QW_KEY_PAGE_DOWN`, `QW_KEY_PAGE_OUT`, `QW_KEY_PAGES_BACK` — and each
 front end maps Alt to them (`WM_SYSKEYDOWN` on Win32, `Mod1Mask` on X11; Alt chords arrive as

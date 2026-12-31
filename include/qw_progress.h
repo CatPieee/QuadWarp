@@ -18,3 +18,24 @@ void qwProgressMark(const std::string& srcPath, const std::string& outPath);
 
 // Where the record lives, for --help and troubleshooting.
 std::string qwProgressFilePath();
+
+// The corners a file was left with, so the same page does not have to be placed twice. The
+// record also carries the size of the image and its modification time: when either has changed
+// the corners belong to a different picture and are ignored.
+struct QwCropRecord {
+    int imgW = 0, imgH = 0;
+    long long mtime = 0;                      // seconds since the epoch, 0 when unknown
+    float pts[8] = {0, 0, 0, 0, 0, 0, 0, 0};  // four corners, image pixels, x y pairs
+    float mids[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // four edge bends, offsets from the midpoint
+};
+
+// Read the corners remembered for this source. False when there is no record.
+bool qwProgressCrop(const std::string& srcPath, QwCropRecord* out);
+
+// Remember (or forget, with an empty record) the corners for this source. The rest of the
+// record for the file is left alone: this only rewrites the crop fields.
+void qwProgressCropSave(const std::string& srcPath, const QwCropRecord& rec);
+
+// Modification time of a file in seconds, 0 when it cannot be read. Used to tell "the same
+// picture" from "a different picture with the same name".
+long long qwFileStamp(const std::string& pathUtf8);

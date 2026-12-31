@@ -227,8 +227,10 @@ drifts, which is what the fine-tuning is for.
 | Put removed pages back | Alt+Z (Windows, Linux) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
 | Skip the magnet for one point | hold Cmd (Ctrl) while clicking or dragging |
+| Save As (Windows) | Ctrl+Shift+S — pick folder, name and format |
 | Warp | Return |
 | Save the result (result window) | Return |
+| Save As (result window, macOS) | **Save…** / **Save as…** in the result window is a save panel already |
 | Copy the result image (result window) | Cmd+C (Ctrl+C) |
 | Leave the result window without saving | Esc |
 
@@ -280,6 +282,11 @@ file, the current one is highlighted, and saved ones get a tick.
   (Cmd+C) puts the result on the clipboard and moves on, and **Save as…** (Cmd+S) picks a folder.
   Esc skips the page and leaves it in the queue. On Windows and Linux Return saves and moves on
   in one step.
+- The corners come back with the file. Saving a page writes its four corners (and any bends) into
+  the same ledger, so reopening that file later shows the page as you placed it, with the status
+  line saying so — **I** detects again, **R** clears. The record is only used when the picture is
+  the same size and its modification time has not changed; edit or replace the scan and detection
+  runs as usual.
 - Progress survives the session: a small ledger in the settings folder records every finished
   image with its result, and a `<name>_rectified` / `<name>_校正` file next to the source counts as
   done even without a record. Reopening the same folder keeps the ticks and starts on the first
@@ -322,6 +329,18 @@ The two window builds have no page list to click in, so the same four operations
 and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that row's page one place,
 **Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a
 row first — the page being moved is the one that row produced, not the one at the top of the list.
+
+## Saving where you want
+
+Return saves where it always did — `<name>_rectified.<format>` next to the source — and that is
+the right answer most of the time. When it is not, **Ctrl+Shift+S** (Windows) opens a real save
+dialog: folder, name, and a format popup that decides the file type from the extension
+(`.png .jpg .tif .bmp .pdf`; `.pdf` writes a one-page PDF on the current sheet size). An extension
+the app cannot write is refused with a message instead of a half-written file.
+
+On macOS the result window's **Save…** button already *is* a save panel, with the name filled in and
+the same five formats plus PDF, so nothing extra is needed there. The Linux window has no dialog of
+its own — it saves beside the source like Return does.
 
 ## Bending an edge
 

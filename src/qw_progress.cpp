@@ -4,6 +4,9 @@
 #include "qw_io.h"
 #include "qw_prefs.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -19,7 +22,8 @@ std::string toUtf8(const fs::path& p) { return p.u8string(); }
 
 struct Store {
     bool loaded = false;
-    std::map<std::string, std::string> kv;   // source path -> result path ("" = copied)
+    std::map<std::string, std::string> kv;     // source path -> result path ("" = copied)
+    std::map<std::string, std::string> crop;   // source path -> "crop\t..." tail, raw
 };
 
 Store& store() {
@@ -42,7 +46,15 @@ void load() {
         if (tab == std::string::npos) continue;
         const std::string src = line.substr(0, tab);
         if (src.empty()) continue;
-        s.kv[src] = line.substr(tab + 1);
+        std::string rest = line.substr(tab + 1);
+        // Everything from the third field on is the crop record; an older file has none, and a
+        // newer one may carry fields this build does not know -- both are kept verbatim.
+        const size_t tab2 = rest.find('\t');
+        if (tab2 != std::string::npos) {
+            s.crop[src] = rest.substr(tab2 + 1);
+            rest.resize(tab2);
+        }
+        s.kv[src] = rest;
     }
 }
 
@@ -52,7 +64,12 @@ void save() {
     fs::create_directories(fromUtf8(qwConfigDir()), ec);
     std::ofstream out(fromUtf8(filePath()), std::ios::binary | std::ios::trunc);
     if (!out) return;
-    for (const auto& kv : s.kv) out << kv.first << '\t' << kv.second << '\n';
+    for (const auto& kv : s.kv) {
+        out << kv.first << '\t' << kv.second;
+        auto c = s.crop.find(kv.first);
+        if (c != s.crop.end()) out << '\t' << c->second;
+        out << '\n';
+    }
 }
 
 bool exists(const std::string& p) {
@@ -133,3 +150,93 @@ void qwProgressMark(const std::string& srcPath, const std::string& outPath) {
 }
 
 std::string qwProgressFilePath() { return filePath(); }
+
+long long qwFileStamp(const std::string& pathUtf8) {
+    if (pathUtf8.empty()) return 0;
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(fromUtf8(pathUtf8), ec);
+    if (ec) return 0;
+    return (long long)std::chrono::duration_cast<std::chrono::seconds>(
+               t.time_since_epoch())
+        .count();
+}
+
+namespace {
+
+// "crop\t<w>x<h>@<mtime>\t<x0,y0,...>\t<mx0,my0,...>"
+std::string cropToField(const QwCropRecord& rec) {
+    char head[64];
+    snprintf(head, sizeof head, "crop\t%dx%d@%lld", rec.imgW, rec.imgH, rec.mtime);
+    std::string out = head;
+    out += '\t';
+    for (int i = 0; i < 8; i++) {
+        char n[32];
+        snprintf(n, sizeof n, i ? ",%.3f" : "%.3f", rec.pts[i]);
+        out += n;
+    }
+    out += '\t';
+    for (int i = 0; i < 8; i++) {
+        char n[32];
+        snprintf(n, sizeof n, i ? ",%.3f" : "%.3f", rec.mids[i]);
+        out += n;
+    }
+    return out;
+}
+
+bool parseFloats(const std::string& s, float* out, int n) {
+    const char* p = s.c_str();
+    for (int i = 0; i < n; i++) {
+        char* end = nullptr;
+        const float v = std::strtof(p, &end);
+        if (end == p) return false;
+        out[i] = v;
+        p = end;
+        if (i + 1 < n) {
+            if (*p != ',') return false;
+            p++;
+        }
+    }
+    return true;
+}
+
+bool fieldToCrop(const std::string& field, QwCropRecord* rec) {
+    // crop 	 WxH@mtime 	 pts 	 mids
+    const size_t t1 = field.find('\t');
+    if (t1 == std::string::npos || field.compare(0, t1, "crop") != 0) return false;
+    const size_t t2 = field.find('\t', t1 + 1);
+    if (t2 == std::string::npos) return false;
+    const size_t t3 = field.find('\t', t2 + 1);
+    if (t3 == std::string::npos) return false;
+    const std::string size = field.substr(t1 + 1, t2 - t1 - 1);
+    const size_t x = size.find('x');
+    const size_t at = size.find('@');
+    if (x == std::string::npos || at == std::string::npos) return false;
+    rec->imgW = std::atoi(size.substr(0, x).c_str());
+    rec->imgH = std::atoi(size.substr(x + 1, at - x - 1).c_str());
+    rec->mtime = std::atoll(size.substr(at + 1).c_str());
+    if (!parseFloats(field.substr(t2 + 1, t3 - t2 - 1), rec->pts, 8)) return false;
+    if (!parseFloats(field.substr(t3 + 1), rec->mids, 8)) return false;
+    return rec->imgW > 0 && rec->imgH > 0;
+}
+
+}  // namespace
+
+bool qwProgressCrop(const std::string& srcPath, QwCropRecord* out) {
+    if (!out || srcPath.empty()) return false;
+    load();
+    Store& s = store();
+    auto it = s.crop.find(srcPath);
+    if (it == s.crop.end()) return false;
+    QwCropRecord rec;
+    if (!fieldToCrop(it->second, &rec)) return false;
+    *out = rec;
+    return true;
+}
+
+void qwProgressCropSave(const std::string& srcPath, const QwCropRecord& rec) {
+    if (srcPath.empty()) return;
+    load();
+    Store& s = store();
+    s.crop[srcPath] = cropToField(rec);
+    save();
+}

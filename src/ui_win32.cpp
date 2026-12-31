@@ -482,6 +482,42 @@ void openFileDialog() {
     openInputs(inputs);
 }
 
+// Save As: the name and the extension come from the dialog, the pixels from the model.
+void saveAsDialog() {
+    std::vector<wchar_t> big(4096, 0);
+    wchar_t* buf = big.data();
+    const std::string want = gUi->suggestedName(".png");
+    const std::wstring defaultName = utf8ToWide(want);
+    wcsncpy(buf, defaultName.c_str(), big.size() - 1);
+
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = gWnd;
+    std::wstring filter = trw("PNG (*.png)");
+    filter += L"\0*.png\0";
+    filter += trw("JPEG (*.jpg)");
+    filter += L"\0*.jpg;*.jpeg\0";
+    filter += trw("TIFF (*.tif)");
+    filter += L"\0*.tif;*.tiff\0";
+    filter += trw("BMP (*.bmp)");
+    filter += L"\0*.bmp\0";
+    filter += trw("PDF (*.pdf)");
+    filter += L"\0*.pdf\0";
+    std::wstring title = trw("Save as");
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = (DWORD)big.size();
+    ofn.lpstrTitle = title.c_str();
+    ofn.lpstrDefExt = L"png";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    if (!GetSaveFileNameW(&ofn)) return;
+    std::string err;
+    if (!gUi->saveAs(wideToUtf8(buf), err) && !err.empty())
+        MessageBoxW(gWnd, utf8ToWide(err).c_str(), utf8ToWide(T("Save failed")).c_str(),
+                    MB_ICONWARNING);
+    requestRedraw();
+}
+
 // Take the image from the clipboard (including bitmaps copied by other programs, such as a screenshot tool)
 bool clipboardImage(Img& out) {
     if (!OpenClipboard(gWnd)) return false;
@@ -744,6 +780,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (msg == WM_SYSKEYDOWN) break;
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (ctrl && (GetKeyState(VK_SHIFT) & 0x8000) && wp == 'S') {   // Save As
+                gUi->key(QW_KEY_SAVE_AS, false);
+                requestRedraw();
+                return 0;
+            }
             if (ctrl && wp == 'C') {                          // copy the warped result
                 copyResult();
                 requestRedraw();
@@ -787,6 +828,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 int req = gUi->takeRequest();
                 if (req == QW_REQ_OPEN) openFileDialog();
                 else if (req == QW_REQ_PASTE) pasteFromClipboard();
+                else if (req == QW_REQ_SAVE_AS) saveAsDialog();
                 if (gUi->redrawPending()) requestRedraw();
             }
             return 0;

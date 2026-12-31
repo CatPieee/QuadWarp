@@ -3,6 +3,7 @@
 // Covers the layer all three front ends share: detect on load, four clicks, no point on
 // the activating click, Return warps, exported file name carries the suffix. Runs on any
 // CI platform, no display needed.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,7 @@
 #include "qw_enhance.h"
 #include "qw_refine.h"
 #include "qw_pdf.h"
+#include "qw_progress.h"
 
 namespace fs = std::filesystem;
 
@@ -59,9 +61,17 @@ static std::string readAllBytes(const std::string& utf8Path) {
 }
 
 
+// Every pass starts from an empty ledger: remembering corners means one pass would otherwise
+// see the corners a previous pass left on the same sample file.
+static void freshLedger() {
+    std::error_code ec;
+    fs::remove(fs::u8path(qwProgressFilePath()), ec);
+}
+
 // One full pass: load, four clicks, warp, check the exported name. `suffix` is the
 // expected export suffix in the active language.
 static void runPass(const char* sample, const char* label, const char* suffix) {
+    freshLedger();
     printf("\n-- %s --\n", label);
 
     QwUi ui;
@@ -121,6 +131,7 @@ static void runPass(const char* sample, const char* label, const char* suffix) {
 
 // Batch: a whole folder becomes a list, saving one auto-advances to the next.
 static void batchPass(const char* sample) {
+    freshLedger();
     printf("\n-- batch --\n");
     fs::path dir = fs::temp_directory_path() / "qw_batch_test";
     std::error_code ec;
@@ -205,6 +216,7 @@ static void batchPass(const char* sample) {
 
 // Ctrl+Z walks back through corner edits.
 static void undoPass(const char* sample) {
+    freshLedger();
     std::string err;
     QwUi ui;
     ui.resize(1240, 840);
@@ -220,6 +232,7 @@ static void undoPass(const char* sample) {
 
 // The magnifier sits in the corner, its grip drags it, and the spot is remembered.
 static void loupePass(const char* sample) {
+    freshLedger();
     std::string err;
     QwUi m;
     m.resize(1240, 840);
@@ -246,6 +259,7 @@ static void loupePass(const char* sample) {
 
 // Magnetic corners through the model: the same call a dragged point makes.
 static void snapPass() {
+    freshLedger();
     printf("\n-- magnetic corners --\n");
     Img page(320, 240, 1);
     for (int y = 0; y < page.h; y++)
@@ -294,6 +308,7 @@ static void snapPass() {
 // The "fighting" timer in isolation: it must need both a pointer that stayed away and a
 // pointer that kept moving, and it must let go exactly once.
 static void fightPass() {
+    freshLedger();
     printf("\n-- the magnet gives up when the pointer fights it --\n");
     QwSnapFight f;
     check(!f.update(false, 0.f, 10, 10, 0.0), "a point following the pointer is no fight");
@@ -317,6 +332,7 @@ static void fightPass() {
 // End to end through the model: Cmd/Ctrl places a point freely, and a pointer that keeps
 // pushing away from the corner takes the magnet away for the rest of that drag.
 static void magnetPass() {
+    freshLedger();
     printf("\n-- the magnet, through the model --\n");
     Img page(320, 240, 1);
     for (int y = 0; y < page.h; y++)
@@ -386,6 +402,7 @@ static void magnetPass() {
 // The chrome around the canvas: a toolbar that reads in groups, one standing readout at the
 // end of the status bar, and a selected handle you can actually see.
 static void chromePass(const char* sample) {
+    freshLedger();
     printf("\n-- the chrome --\n");
     QwUi ui;
     ui.resize(1240, 840);
@@ -445,6 +462,7 @@ static void chromePass(const char* sample) {
 // Cleanup and PDF, through the shared model: the button cycles, the label follows, the file
 // that gets written is the cleaned one, and one PDF comes out with a page per result.
 static void exportPass(const char* sample) {
+    freshLedger();
     printf("\n-- cleanup and PDF --\n");
     QwUi ui;
     ui.resize(1240, 840);
@@ -549,6 +567,7 @@ static void exportPass(const char* sample) {
 // Eight handles in the model: a bend point sits on its edge's midpoint, a drag on it moves
 // that edge only, arrow keys nudge it, and undo takes the bend back.
 static void meshPass(const char* sample) {
+    freshLedger();
     printf("\n-- eight handles --\n");
     QwUi ui;
     ui.resize(1240, 840);
@@ -621,6 +640,7 @@ static void meshPass(const char* sample) {
 }
 
 static void pagePass(const char* sample) {
+    freshLedger();
     printf("\n-- pages before the PDF --\n");
     QwUi ui;
     ui.resize(1240, 840);
@@ -682,6 +702,7 @@ static void pagePass(const char* sample) {
 // The page keys: Windows and Linux have no page list to click in, so each row is asked for the
 // page its own save produced, and Alt + arrow / Delete / Z are what moves, drops and restores it.
 static void pageKeyPass(const char* sample) {
+    freshLedger();
     printf("\n-- page keys --\n");
     std::error_code ec;
     const fs::path dir = fs::temp_directory_path(ec) /
@@ -765,6 +786,121 @@ static void pageKeyPass(const char* sample) {
     fs::remove_all(dir, ec);
 }
 
+// The corners a page was left with come back with it, and are dropped when the picture changed.
+static void cropPass(const char* sample) {
+    printf("\n-- remembering corners --\n");
+    std::error_code ec;
+    const std::string src = scratchPath("crop_remember.jpg");
+    fs::copy_file(fs::u8path(sample), fs::u8path(src), fs::copy_options::overwrite_existing, ec);
+    check(!ec, "sample copied into a scratch file");
+
+    // a first visit: detection runs, nothing is remembered yet
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        std::string err;
+        check(ui.loadFile(src.c_str(), err), "first visit loads");
+        const bool quiet =
+            std::string(ui.status()).find(T("Corners from last time (I detects again)")) == std::string::npos;
+        check(quiet, "no remembered corners on the first visit");
+
+        // place a quad that detection would not have found
+        ui.key(QW_KEY_R, false);
+        const float pts[4][2] = {{320, 260}, {690, 230}, {720, 690}, {300, 700}};
+        for (auto& p : pts) {
+            ui.mouseDown(p[0], p[1], false, false);
+            ui.mouseUp(p[0], p[1]);
+        }
+        check(ui.pointCount() == 4, "four clicks land");
+        std::string saved;
+        std::string e2;
+        check(ui.applyWarp(saved, e2), "the first visit saves");
+        std::error_code ec2;
+        if (!saved.empty()) fs::remove(fs::u8path(saved), ec2);
+
+        QwCropRecord rec;
+        check(qwProgressCrop(src, &rec), "the corners went into the ledger");
+        check(rec.imgW > 0 && rec.imgH > 0, "the record carries the image size");
+        check(rec.mtime == qwFileStamp(src), "and the modification time");
+    }
+
+    // a second visit: the corners come back, and they are the ones just placed
+    QwCropRecord rec;
+    check(qwProgressCrop(src, &rec), "the record is still there");
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        std::string err;
+        check(ui.loadFile(src.c_str(), err), "second visit loads");
+        const bool said =
+            std::string(ui.status()).find(T("Corners from last time (I detects again)")) != std::string::npos;
+        check(said, "the status line says where the corners came from");
+        check(ui.pointCount() == 4, "four corners come back");
+        bool same = true;
+        for (size_t i = 0; i < ui.pointCount() && i < 4; i++) {
+            const QwPt p = ui.pointAt((int)i);
+            const float x = p.x, y = p.y;
+            if (std::fabs(x - rec.pts[i * 2]) > 0.5f || std::fabs(y - rec.pts[i * 2 + 1]) > 0.5f)
+                same = false;
+        }
+        check(same, "they are exactly the remembered ones");
+    }
+
+    // the file changed underneath: those corners belong to a different picture now
+    {
+        std::error_code te;
+        const auto t = fs::last_write_time(fs::u8path(src), te) + std::chrono::seconds(5);
+        if (!te) fs::last_write_time(fs::u8path(src), t, te);
+        QwUi ui;
+        ui.resize(1240, 840);
+        std::string err;
+        check(ui.loadFile(src.c_str(), err), "changed file loads");
+        const bool quiet =
+            std::string(ui.status()).find(T("Corners from last time (I detects again)")) == std::string::npos;
+        check(quiet, "corners are dropped when the file changed");
+        check(ui.pointCount() == 4, "so detection ran again");
+    }
+    fs::remove(fs::u8path(src), ec);
+}
+
+// Save As: the path decides the name and the format, and says no to what cannot be written.
+static void saveAsPass(const char* sample) {
+    printf("\n-- save as --\n");
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(sample, err), "sample loads for save as");
+
+    std::string e1;
+    check(!ui.saveAs(scratchPath("qw_sa.xyz"), e1), "an unknown extension is refused");
+    check(!e1.empty(), "and the refusal has a reason");
+
+    const std::string png = scratchPath("qw_sa.png");
+    std::string e2;
+    check(ui.saveAs(png, e2), "a .png target is written");
+    if (!e2.empty()) printf("     error: %s\n", e2.c_str());
+    check(!readAllBytes(png).empty(), "the .png has bytes in it");
+    Img back = loadImageFile(png.c_str());
+    check(back.ok() && back.c == 3, "the .png reads back as colour");
+    const bool named = std::string(ui.status()).find("qw_sa.png") != std::string::npos;
+    check(named, "the status line names the file just written");
+
+    const std::string jpg = scratchPath("qw_sa.jpg");
+    std::string e3;
+    check(ui.saveAs(jpg, e3), "a .jpg target is written");
+    check(qwFormatFromPath(jpg.c_str()) == QW_FMT_JPEG, "the extension picks the format");
+
+    const std::string pdf = scratchPath("qw_sa.pdf");
+    std::string e4;
+    check(ui.saveAs(pdf, e4), "a .pdf target is written as a one-page PDF");
+    if (!e4.empty()) printf("     error: %s\n", e4.c_str());
+    const std::string bytes = readAllBytes(pdf);
+    check(bytes.rfind("%PDF-", 0) == 0 && bytes.size() > 2000, "it starts like a PDF and has pages");
+
+    std::error_code ec;
+    for (const auto& p : {png, jpg, pdf}) fs::remove(fs::u8path(p), ec);
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -805,6 +941,8 @@ int main(int argc, char** argv) {
     exportPass(sample);
     pagePass(sample);
     pageKeyPass(sample);
+    cropPass(sample);
+    saveAsPass(sample);
     meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");

@@ -17,6 +17,7 @@
 #include "qw_core.h"
 #include "qw_snap.h"
 #include "qw_io.h"   // QwQuality: the saving presets
+#include "qw_refine.h"  // QwRefineResult: the pipeline both saves run
 
 // ---- draw commands ----
 enum QwDrawKind {
@@ -50,14 +51,16 @@ enum QwKey {
     QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q, QW_KEY_M,
     // Page operations on the row under the cursor. macOS drives these from Process ▸ Pages;
     // the two windows have no page list, so they send them as Alt + arrow / Delete / Z.
-    QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK
+    QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK,
+    QW_KEY_SAVE_AS
 };
 
 // ---- requests the back end has to serve ----
 enum QwRequest {
     QW_REQ_NONE = 0,
     QW_REQ_OPEN = 1,    // show an open-file dialog
-    QW_REQ_PASTE = 2    // take the image from the clipboard
+    QW_REQ_PASTE = 2,   // take the image from the clipboard
+    QW_REQ_SAVE_AS = 3  // show a save dialog, then call saveAs()
 };
 
 struct QwPt { float x = 0, y = 0; };
@@ -160,6 +163,9 @@ public:
     // One PDF of everything this run produced, in list order: the finished pages of the
     // batch followed (or replaced) by the result of the current image.
     bool savePdf(std::string& savedPath, std::string& err);
+    // Save to a path someone picked: the same pixels Save produces, with the name and format
+    // taken from the path. ".pdf" writes a one-page PDF on this session's sheet size.
+    bool saveAs(const std::string& targetUtf8, std::string& err);
     // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it
     // moved. `invert` flips the toggle for this one call (the Cmd/Ctrl override).
     bool snapPointToCorner(float& ix, float& iy, bool invert = false) const;
@@ -213,6 +219,7 @@ public:
     bool applyWarp(std::string& savedPath, std::string& err);
     const char* status() const { return _status.c_str(); }
     std::string title() const;   // "page1.jpg — QuadWarp", or just "QuadWarp"
+    std::string suggestedName(const char* ext) const;   // default file name for a save dialog
     int windowW() const { return _w; }
     int windowH() const { return _h; }
 
@@ -280,6 +287,8 @@ private:
     // drawing a row does not have to ask the ledger and hit the disk once per frame.
     std::vector<int> _rowPage;
     void recomputeRowPages();
+    bool renderOut(Img& out, QwRefineResult& refined, std::string& err);
+    void rememberCrop();            // the corners this file was left with, into the ledger
     std::vector<std::pair<int, std::string>> _removed;   // pages taken out of the PDF, with their place
     struct Thumb { Img img; int state = 0; };   // 0 not tried, 1 ready, 2 unreadable
     std::vector<Thumb> _thumbs;

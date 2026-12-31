@@ -314,6 +314,43 @@ that path is found in `_results`. A row that was never saved, or whose page has 
 `-1` and the status line says "That row is not in this PDF". Pages are unique in `_results` because
 every save picks a name that does not exist yet, so the first match is the right one.
 
+## What the ledger remembers
+
+`include/qw_progress.h` started as one row per finished file, `src<TAB>result`. Since 1.8.0 the row
+can carry a second payload after the result path, and it holds the four corners the page was left
+with:
+
+```
+src <TAB> result <TAB> crop <TAB> 2480x3508@1767100000 <TAB> x0,y0,...,x3,y3 <TAB> mx0,my0,...
+```
+
+The fields are appended rather than put in a second file for two reasons: an older ledger has two
+fields per line and still parses (everything after the second tab is optional), and a newer ledger
+read by an older build ignores what it does not understand instead of losing it — the store keeps the
+raw tail per source in its own map next to the `kv` map, so writing a result path never disturbs the
+corners and vice versa.
+
+What goes in: image size, the source's `last_write_time` in seconds (`qwFileStamp`), the four corner
+pairs in image pixels, and the four bend offsets. What comes out is only used when both the size and
+the stamp match the file on disk — those are the two cheap ways a different picture can appear under
+the same name, and a scan that was replaced but kept its size still gets a new mtime. `setImage`
+restores after `detect()`, because detection is what fills the corners on every other path; the
+restore overwrites `_pts` and `_midOff`, and the status line says where they came from so nobody
+wonders why the page is already placed. `I` re-detects, `R` clears, both unchanged.
+
+The record is written by `rememberCrop()`, called from `applyWarp` (the save path every front end
+uses) and from `saveAs`. Pasted images have no source path and are not recorded.
+
+Save As reuses the pixels instead of re-deriving them: the warp/refine/enhance block of `applyWarp`
+moved into `renderOut(out, refined, err)`, and both callers run it. `saveAs(target, err)` then
+decides the format from the extension — `qwFormatFromPath` for images, a literal `.pdf` suffix for
+the one-page PDF that reuses `qwWritePdfWith` and this session's sheet size — refuses anything
+`qwFormatCanWrite` says no to, creates the folder if needed, and leaves `_results` alone: a Save As
+is a copy, not a page of this session's PDF, so it does not appear in the list and does not tick the
+row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSaveFileNameW`, the same
+request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
+an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
+
 ## PDF
 
 `include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no
@@ -395,6 +432,11 @@ QW_SELFTEST=1 QW_SELFTEST_SHOT=/tmp/sheet.png \
 
 It is safe to run twice in a row: the magnifier offset it saves is cleared at the start,
 so a second run does not begin with the handle somewhere else.
+
+`qw_ui_test` also has to clear the ledger between passes (`freshLedger()`), for the same reason in
+reverse: every pass works on `examples/before.jpg`, and now that a save records the corners, a pass
+that bent an edge would hand its bend to the next pass's "detection leaves the edges straight"
+assertion. One pass, one empty ledger.
 
 ## Debug switches
 

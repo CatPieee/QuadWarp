@@ -82,6 +82,12 @@ std::string QwUi::title() const {
     return name + " — QuadWarp";
 }
 
+// What Save would call the file, for a dialog to open with.
+std::string QwUi::suggestedName(const char* ext) const {
+    const std::string base = _outBase.empty() ? T("Result") : _outBase;
+    return base + T("_rectified") + (ext ? ext : ".png");
+}
+
 void QwUi::setStatus(std::string s) {
     _status = std::move(s);
     _dirty = true;
@@ -458,6 +464,28 @@ void QwUi::setImage(Img&& img, const std::string& outBase, const std::string& fr
     snprintf(msg, sizeof msg, T("Loaded %d×%d, detecting the four corners…"), _src.w, _src.h);
     setStatus(msg);
     detect();
+    // A file that has been worked on before comes back with the corners it was left with. The
+    // size and the modification time have to match: otherwise those corners belong to a
+    // different picture that happens to share the name.
+    if (!_path.empty()) {
+        QwCropRecord rec;
+        if (qwProgressCrop(_path, &rec) && rec.imgW == _src.w && rec.imgH == _src.h &&
+            rec.mtime != 0 && rec.mtime == qwFileStamp(_path)) {
+            _pts.clear();
+            for (int i = 0; i < 4; i++) {
+                QwPt p;
+                p.x = rec.pts[i * 2];
+                p.y = rec.pts[i * 2 + 1];
+                _pts.push_back(p);
+            }
+            for (int e = 0; e < 4; e++) {
+                _midOff[e].x = rec.mids[e * 2];
+                _midOff[e].y = rec.mids[e * 2 + 1];
+            }
+            _sel = -1;
+            setStatus(T("Corners from last time (I detects again)"));
+        }
+    }
     _dirty = true;
 }
 
@@ -755,7 +783,8 @@ void QwUi::tick() {
 
 // ---------------------------------------------------------------- export
 
-bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
+// The pixels behind both Save and Save As: warp (quad or mesh), then Refine, then the cleanup.
+bool QwUi::renderOut(Img& out, QwRefineResult& refined, std::string& err) {
     if (!_src.ok()) { err = T("No image yet"); return false; }
     if (_pts.size() != 4) { err = T("Click the four corners first"); return false; }
     int ow, oh;
@@ -764,7 +793,6 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     quad(q);
     orderPoints(q, o);
 
-    Img out;
     if (anyMidMoved()) {
         float m[8];
         mesh(q, m);
@@ -773,8 +801,95 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
         out = warpByQuad(_src, o, ow, oh);
     }
     if (!out.ok()) { err = T("Warp failed"); return false; }
-    const QwRefineResult refined = qwRefine(out, _refine);
+    refined = qwRefine(out, _refine);
     qwEnhance(out, _enh);
+    return true;
+}
+
+// The corners a file was left with, so coming back to it does not mean placing them again.
+void QwUi::rememberCrop() {
+    if (_path.empty() || _pts.size() != 4 || !_src.ok()) return;   // pasted images have no key
+    QwCropRecord rec;
+    rec.imgW = _src.w;
+    rec.imgH = _src.h;
+    rec.mtime = qwFileStamp(_path);
+    for (int i = 0; i < 4; i++) {
+        rec.pts[i * 2] = _pts[(size_t)i].x;
+        rec.pts[i * 2 + 1] = _pts[(size_t)i].y;
+    }
+    for (int e = 0; e < 4; e++) {
+        rec.mids[e * 2] = _midOff[e].x;
+        rec.mids[e * 2 + 1] = _midOff[e].y;
+    }
+    qwProgressCropSave(_path, rec);
+}
+
+bool QwUi::saveAs(const std::string& targetUtf8, std::string& err) {
+    if (targetUtf8.empty()) { err = T("Give the file a name"); return false; }
+    namespace fs = std::filesystem;
+    std::string lower = targetUtf8;
+    for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+    const bool wantsPdf = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".pdf") == 0;
+    const int fmt = qwFormatFromPath(targetUtf8.c_str());
+    if (!wantsPdf && (fmt == QW_FMT_UNKNOWN || !qwFormatCanWrite(fmt))) {
+        err = T("That extension is not one I can write (.png .jpg .tif .bmp .pdf)");
+        return false;
+    }
+
+    Img out;
+    QwRefineResult refined;
+    if (!renderOut(out, refined, err)) return false;
+    _lastOut = out;
+
+    const fs::path target = pathFromUtf8(targetUtf8);
+    std::error_code ec;
+    if (!target.parent_path().empty()) fs::create_directories(target.parent_path(), ec);
+    if (wantsPdf) {
+        QwPdfPage page;
+        page.w = out.w;
+        page.h = out.h;
+        page.c = out.c;
+        page.dpi = _dpi;
+        if (!encodeImageToMemory(out, "jpg", 92, page.jpeg)) {
+            err = T("PDF export failed");
+            return false;
+        }
+        QwPdfLayout layout;
+        layout.size = _pdfSize;
+        layout.marginPt = 18.0;
+        const std::string base = pathToUtf8(target.stem());
+        std::string perr;
+        if (!qwWritePdfWith(targetUtf8.c_str(), {page}, layout, base.c_str(), perr)) {
+            err = std::string(T("Cannot write file: ")) + targetUtf8;
+            return false;
+        }
+    } else if (!saveImageFile(out, targetUtf8.c_str(), qwQualityJpeg(_quality), _dpi)) {
+        err = std::string(T("Cannot write file: ")) + targetUtf8;
+        return false;
+    }
+
+    qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
+    qwPrefFlush();
+    rememberCrop();
+
+    char msg[1024];
+    snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), targetUtf8.c_str(), out.w, out.h);
+    const long long bytes = (long long)fs::file_size(target, ec);
+    if (!ec && bytes > 0) {
+        char withSize[1200];
+        snprintf(withSize, sizeof withSize, "%s · %s", msg, humanBytes(bytes).c_str());
+        snprintf(msg, sizeof msg, "%s", withSize);
+    }
+    setStatus(msg);
+    toast(msg, true);
+    _dirty = true;
+    return true;
+}
+
+bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
+    Img out;
+    QwRefineResult refined;
+    if (!renderOut(out, refined, err)) return false;
     _lastOut = out;
 
     namespace fs = std::filesystem;
@@ -809,6 +924,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
         return false;
     }
     savedPath = p;
+    rememberCrop();
     if (_results.size() < 400) {
         _results.push_back(p);
         if (_rowPage.size() != _list.size()) _rowPage.assign(_list.size(), -1);
@@ -1670,6 +1786,7 @@ void QwUi::key(int code, bool shift) {
             break;
         case QW_KEY_N: newTask(); break;
         case QW_KEY_O: _req = QW_REQ_OPEN; break;
+        case QW_KEY_SAVE_AS: _req = QW_REQ_SAVE_AS; break;
         case QW_KEY_V: _req = QW_REQ_PASTE; break;
         case QW_KEY_I: detect(); break;
         case QW_KEY_Z: undo(); break;

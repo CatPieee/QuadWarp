@@ -1,6 +1,7 @@
 // Algorithm regression test, command-line only (not part of the app).
 #include "qw_core.h"
 #include "qw_io.h"
+#include "qw_progress.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
 #include "qw_refine.h"
@@ -627,6 +628,68 @@ int main(int argc, char** argv) {
         check(encodeImageToMemory(noise, "jpg", qwQualityJpeg(QW_QUAL_HIGH), high), "High encodes");
         check(small.size() < balanced.size(), "Small is smaller than Balanced");
         check(balanced.size() < high.size(), "Balanced is smaller than High");
+    }
+
+    // The ledger keeps the corners a page was left with, next to the result it produced.
+    {
+        printf("-- remembered corners --\n");
+        std::error_code ec;
+        const std::string src = scratchPath("crop_unit_src.jpg");
+        {
+            std::ofstream out(fs::u8path(src), std::ios::binary);
+            out << "not really a jpeg";
+        }
+        // A ledger written by an older build has only two fields and must still parse. The store
+        // is read once per process, so this has to be on disk before anything else touches it.
+        const std::string legacy = scratchPath("crop_unit_legacy.jpg");
+        const std::string legacyOut = legacy + ".png";
+        {
+            std::ofstream out(fs::u8path(qwProgressFilePath()), std::ios::binary);
+            out << legacy << '\t' << legacyOut << '\n';
+        }
+        {
+            std::ofstream out(fs::u8path(legacy), std::ios::binary);
+            out << "src";
+        }
+        {
+            std::ofstream out(fs::u8path(legacyOut), std::ios::binary);
+            out << "result";
+        }
+        check(qwProgressDone(legacy), "a two-field row is still a done mark");
+        QwCropRecord none;
+        check(!qwProgressCrop(legacy, &none), "and it simply has no corners");
+
+        QwCropRecord gone;
+        check(!qwProgressCrop(src, &gone), "no record before one is written");
+
+        QwCropRecord rec;
+        rec.imgW = 2480;
+        rec.imgH = 3508;
+        rec.mtime = qwFileStamp(src);
+        for (int i = 0; i < 8; i++) rec.pts[i] = 10.5f * (float)i + 0.25f;
+        rec.mids[0] = -12.75f;
+        rec.mids[5] = 3.5f;
+        qwProgressCropSave(src, rec);
+
+        QwCropRecord back;
+        check(qwProgressCrop(src, &back), "the record comes back");
+        check(back.imgW == 2480 && back.imgH == 3508, "the size survives");
+        check(back.mtime == rec.mtime, "the modification time survives");
+        bool same = true;
+        for (int i = 0; i < 8; i++) {
+            if (std::fabs(back.pts[i] - rec.pts[i]) > 0.01f) same = false;
+            if (std::fabs(back.mids[i] - rec.mids[i]) > 0.01f) same = false;
+        }
+        check(same, "every corner and every bend survives the round trip");
+
+        // the crop fields share a line with the result path: writing one keeps the other
+        qwProgressMark(src, "");
+        check(qwProgressDone(src), "the result mark still lands on the same row");
+        QwCropRecord again;
+        check(qwProgressCrop(src, &again) && again.imgW == 2480, "the corners are still there");
+
+        for (const auto& p : {src, legacy, legacyOut, qwProgressFilePath()})
+            fs::remove(fs::u8path(p), ec);
     }
 
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);

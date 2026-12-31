@@ -16,8 +16,8 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 | 6 | Page keys where there is no page list (Windows, Linux) | M | model side yes, the two windows only by CI compile | **done, 1.7.8** |
 | 7 | Windows CI has been red at the Test step since 2026-12-30 | S | yes — under Wine, see the note | **done, 1.7.10** |
-| 8 | Remember the corners of an image it has already seen | M | yes | open |
-| 9 | Save As: pick the folder, the name and the format, once | S/M | partly (no NSSavePanel headless) | open |
+| 8 | Remember the corners of an image it has already seen | M | yes | **done, 1.8.0** |
+| 9 | Save As: pick the folder, the name and the format, once | S/M | model yes, the Windows dialog by compile | **done, 1.8.0** |
 
 ## Definition of done, for every item
 
@@ -163,7 +163,7 @@ since 2026-12-30. The run and job conclusions are readable without a token
 -DQUADWARP_BUILD_GUI=OFF` and `wine64-stable build-win/qw_ui_test.exe examples/before.jpg`. The
 `-static` matters: otherwise the exe wants `libwinpthread-1.dll` and Wine exits 53 with no output.
 
-## 8. Remember the corners — open
+## 8. Remember the corners — done (1.8.0)
 
 **Why.** Save & next ticks a row off, and reopening a file that was done shows it fresh: detection
 runs again and the four corners a person placed by hand (or the bends on a folded spine) are gone.
@@ -184,7 +184,21 @@ mtime or pixel size differs.
 they were and no detection happened; touch the mtime, reopen, detection runs instead; an older
 two-field ledger still parses.
 
-## 9. Save As — open
+**Done.** The row grew optional fields instead of a second file: `src<TAB>result<TAB>crop<TAB>
+WxH@mtime<TAB>corners<TAB>bends`. `Store` in `src/qw_progress.cpp` now holds two maps, `kv` (result)
+and `crop` (the raw tail), so a save of one never rewrites the other, and a ledger written by 1.7.x —
+two fields, no crop — is read as exactly that. New API: `qwProgressCrop`, `qwProgressCropSave`,
+`qwFileStamp`; `setImage` restores after `detect()` when the size and the mtime both match and says
+"corners from last time (I detects again)" in the status line; `applyWarp` and `saveAs` write the
+record through `rememberCrop()`. Assertions: `qw_test` (round trip of all eight numbers, size and
+mtime survive, `qwProgressMark` on the same row keeps the corners, a two-field row still reads as
+done with no corners) and `qw_ui_test` (first visit detects, saving records, second visit returns the
+exact corners with the status line, a touched file falls back to detection). One consequence worth
+knowing: every `qw_ui_test` pass now starts with `freshLedger()`, because each pass works on
+`examples/before.jpg` and a remembered bend would leak into the next pass's straight-edge
+assertions.
+
+## 9. Save As — done (1.8.0)
 
 **Why.** Today a save always writes `<source>_rectified.<same format>` next to the source. That is
 the right default and it should stay, but there is no way to say "into this folder, as a PDF, named
@@ -199,6 +213,18 @@ the `_rectified` suffix; the page list is untouched.
 **Verify.** Model side in `qw_ui_test` (a `saveAs` into a scratch folder writes exactly that name and
 format, and a name with no known extension is refused with a message). The three dialogs are
 compile-and-read, like the DPI work.
+
+**Done.** `QwUi::saveAs(target, err)` in the shared model; the warp/refine/enhance block of
+`applyWarp` became `renderOut(out, refined, err)` so both saves produce identical pixels. The
+extension decides everything: `qwFormatFromPath` + `qwFormatCanWrite` for images, a literal `.pdf`
+for a one-page PDF at the current sheet size, and a refusal with a message for anything else — never
+a half-written file. `_results` is untouched on purpose: a Save As is a copy, not a page of this
+session's PDF, so it neither joins the list nor ticks a row. Win32 gets **Ctrl+Shift+S** →
+`QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSaveFileNameW`, with the current name pre-filled and
+`.png .jpg .tif .bmp .pdf` in the filter. macOS needed no new code: the result window's **Save…**
+button is already an `NSSavePanel`, so it was already Save As, and the manual now says so instead of
+adding a second path to the same dialog. Linux has no dialog here and keeps saving beside the
+source.
 
 ## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 

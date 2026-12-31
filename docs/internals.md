@@ -365,6 +365,27 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
+## Taking a save back
+
+`applyWarp` never overwrites: it walks `<name>_rectified`, `<name>_rectified2`, … until a name is
+free. That makes "undo" mean something different from "revert to the previous version" — there is no
+previous version, there is one file too many. So the model keeps the last one it wrote
+(`_lastSaved`, `_lastSavedSrc`, and the row and page indices it took) and `undoSave` moves that file
+to `<name>.undone`, drops the page from `_results` (shifting `_rowPage` and `_removed` down),
+un-ticks the row and calls `qwProgressForget(src)` — the new function that erases a source's result
+from the ledger while leaving its remembered corners alone. `redoSave` is the same move backwards,
+re-inserting at the remembered index, re-ticking, re-marking. `QW_KEY_UNDO_SAVE` runs whichever of
+the two applies, so one key is the whole feature; the status line says which way it went.
+
+Nothing is deleted on the way through, which is the point: a mis-click costs a key, and the bytes are
+always still somewhere. One generation is kept, deliberately — the next `applyWarp` removes any
+`.undone` left from the same source before writing, so a day of batch work leaves no litter.
+
+macOS keeps its own pair (`_lastSavedPath`, `_lastSavedSrc`) because its save path lives in
+`QWResultSheet`, not in `applyWarp`; the command there is Process ▸ Take the last save back (⌥⌘R) and
+does the same three things plus `_pdfPages`. Windows and Linux get Alt+R through the same
+`mapPageKey` table as the page keys.
+
 ## PDF
 
 `include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no

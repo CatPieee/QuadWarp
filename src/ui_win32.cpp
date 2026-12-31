@@ -670,6 +670,7 @@ int mapPageKey(WPARAM vk) {
         case VK_DOWN: return QW_KEY_PAGE_DOWN;
         case VK_DELETE: return QW_KEY_PAGE_OUT;
         case 'Z': return QW_KEY_PAGES_BACK;
+        case 'R': return QW_KEY_UNDO_SAVE;   // Alt+R: take the last save back
         default: return QW_KEY_NONE;
     }
 }

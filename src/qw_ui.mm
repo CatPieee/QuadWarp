@@ -1394,6 +1394,7 @@ static int qwQualityPref(void) {
 - (void)pageMoveDown:(id)sender;
 - (void)pageRemove:(id)sender;
 - (void)pagesRestore:(id)sender;
+- (void)undoSave:(id)sender;
 - (void)edgesStraight:(id)sender;
 - (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
@@ -1445,6 +1446,8 @@ static int qwQualityPref(void) {
     NSInteger _selIdx;
     BOOL _loadingRow;
     NSMutableArray<NSString*>* _openQueue;   // Finder hands several files over, one call each
+    NSString* _lastSavedPath;   // the result the last save wrote, so it can be taken back
+    NSString* _lastSavedSrc;
 }
 
 static NSString* ratioName(int i) {
@@ -2083,6 +2086,12 @@ static const int kRatioCount = 11;
     pb.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     pagesItem.submenu = pagesMenu;
 
+    NSMenuItem* undoItem = [procMenu addItemWithTitle:TL("Take the last save back")
+                                               action:@selector(undoSave:)
+                                        keyEquivalent:@"r"];
+    undoItem.target = self;
+    undoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+
     NSMenuItem* edgesItem = [procMenu addItemWithTitle:TL("Put the edges back straight")
                                                 action:@selector(edgesStraight:)
                                          keyEquivalent:@"m"];
@@ -2565,6 +2574,51 @@ static BOOL systemPrefersDark(void) {
     const NSUInteger back = _pdfRemoved.count;
     [_pdfRemoved removeAllObjects];
     [self setStatus:[NSString stringWithFormat:TL("All %d pages are back"), (int)back]];
+}
+
+- (void)undoSave:(id)sender {
+    NSFileManager* fm = [NSFileManager defaultManager];
+    NSString* aside = _lastSavedPath.length ? [_lastSavedPath stringByAppendingString:@".undone"] : nil;
+    if (_lastSavedPath.length && [fm fileExistsAtPath:_lastSavedPath]) {
+        // move the result aside rather than delete it, and take it out of this PDF and the list
+        if (![fm moveItemAtPath:_lastSavedPath toPath:aside error:nil]) {
+            [self setStatus:TL("Save failed")];
+            return;
+        }
+        [_pdfPages removeObject:_lastSavedPath];
+        NSInteger row = _lastSavedSrc.length ? (NSInteger)[_files indexOfObject:_lastSavedSrc]
+                                             : NSNotFound;
+        if (row != NSNotFound) {
+            [_doneIdx removeIndex:(NSUInteger)row];
+            [self reloadList];
+            [self refreshListHead];
+        }
+        if (_lastSavedSrc.length)
+            qwProgressForget(_lastSavedSrc.fileSystemRepresentation);
+        [self setStatus:TL("Took the last save back (same key puts it back)")];
+        return;
+    }
+    if (aside.length && [fm fileExistsAtPath:aside]) {
+        if (![fm moveItemAtPath:aside toPath:_lastSavedPath error:nil]) {
+            [self setStatus:TL("Save failed")];
+            return;
+        }
+        if (_lastSavedPath.length && ![_pdfPages containsObject:_lastSavedPath])
+            [_pdfPages addObject:_lastSavedPath];
+        NSInteger row = _lastSavedSrc.length ? (NSInteger)[_files indexOfObject:_lastSavedSrc]
+                                             : NSNotFound;
+        if (row != NSNotFound) {
+            [_doneIdx addIndex:(NSUInteger)row];
+            [self reloadList];
+            [self refreshListHead];
+        }
+        if (_lastSavedSrc.length && _lastSavedPath.length)
+            qwProgressMark(_lastSavedSrc.fileSystemRepresentation,
+                           _lastSavedPath.fileSystemRepresentation);
+        [self setStatus:TL("The last save is back")];
+        return;
+    }
+    [self setStatus:TL("There is no save to take back")];
 }
 
 - (void)edgesStraight:(id)sender {
@@ -3453,6 +3507,8 @@ static BOOL systemPrefersDark(void) {
                                                 qwProgressMark(srcFile.fileSystemRepresentation,
                                                                path.fileSystemRepresentation);
                                             if (path.length) [s2 rememberPage:path];
+                                            s2->_lastSavedPath = path.length ? [path copy] : nil;
+                                            s2->_lastSavedSrc = srcFile;
                                             [s2 finishOneImage];
                                         }];
     _result.batch = inBatch;

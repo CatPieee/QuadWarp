@@ -503,6 +503,10 @@ void QwUi::newTask() {
     _hasPrev = false;
     _results.clear();
     _rowPage.assign(_list.size(), -1);
+    _lastSaved.clear();
+    _lastSavedSrc.clear();
+    _lastSavedRow = -1;
+    _lastSavedPage = -1;
     setStatus(T("New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard"));
 }
 
@@ -886,6 +890,73 @@ bool QwUi::saveAs(const std::string& targetUtf8, std::string& err) {
     return true;
 }
 
+// Taking a save back moves the result aside instead of deleting it: the file is still there, under
+// a name nothing else reads, so a wrong page costs one key and not a re-scan.
+bool QwUi::canUndoSave() const {
+    if (_lastSaved.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::exists(pathFromUtf8(_lastSaved), ec);
+}
+
+bool QwUi::canRedoSave() const {
+    if (_lastSaved.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::exists(pathFromUtf8(_lastSaved + ".undone"), ec);
+}
+
+bool QwUi::undoSave(std::string& err) {
+    if (!canUndoSave()) { err = T("There is no save to take back"); return false; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::rename(pathFromUtf8(_lastSaved), pathFromUtf8(_lastSaved + ".undone"), ec);
+    if (ec) { err = std::string(T("Cannot write file: ")) + _lastSaved; return false; }
+
+    // the page leaves this PDF and the row stops being ticked
+    if (_lastSavedPage >= 0 && _lastSavedPage < (int)_results.size() &&
+        _results[(size_t)_lastSavedPage] == _lastSaved) {
+        _results.erase(_results.begin() + _lastSavedPage);
+        for (int& rp : _rowPage)
+            if (rp > _lastSavedPage) rp--;
+        for (auto& rm : _removed)
+            if (rm.first > _lastSavedPage) rm.first--;
+    }
+    if (_lastSavedRow >= 0 && _lastSavedRow < (int)_rowPage.size()) _rowPage[(size_t)_lastSavedRow] = -1;
+    if (!_lastSavedSrc.empty()) qwProgressForget(_lastSavedSrc);
+
+    setStatus(T("Took the last save back (same key puts it back)"));
+    toast(T("Took the last save back"), false);
+    _dirty = true;
+    return true;
+}
+
+bool QwUi::redoSave(std::string& err) {
+    if (!canRedoSave()) { err = T("There is no save to take back"); return false; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::rename(pathFromUtf8(_lastSaved + ".undone"), pathFromUtf8(_lastSaved), ec);
+    if (ec) { err = std::string(T("Cannot write file: ")) + _lastSaved; return false; }
+
+    const int at = (_lastSavedPage >= 0 && _lastSavedPage <= (int)_results.size())
+                       ? _lastSavedPage
+                       : (int)_results.size();
+    if (_results.size() < 400 && std::find(_results.begin(), _results.end(), _lastSaved) == _results.end()) {
+        _results.insert(_results.begin() + at, _lastSaved);
+        for (int& rp : _rowPage)
+            if (rp >= at) rp++;
+        for (auto& rm : _removed)
+            if (rm.first >= at) rm.first++;
+        if (_lastSavedRow >= 0 && _lastSavedRow < (int)_rowPage.size())
+            _rowPage[(size_t)_lastSavedRow] = at;
+        _lastSavedPage = at;
+    }
+    if (!_lastSavedSrc.empty()) qwProgressMark(_lastSavedSrc, _lastSaved);
+
+    setStatus(T("The last save is back"));
+    toast(T("The last save is back"), true);
+    _dirty = true;
+    return true;
+}
+
 bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     Img out;
     QwRefineResult refined;
@@ -919,17 +990,30 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     }
 
     std::string p = pathToUtf8(target);
+    // One generation of history: whatever the earlier save of this source moved aside is replaced
+    // by this save, so the folder never collects `*.undone` files.
+    if (!_lastSaved.empty()) {
+        std::error_code old_ec;
+        fs::remove(pathFromUtf8(_lastSaved + ".undone"), old_ec);
+    }
     if (!saveImageFile(out, p.c_str(), qwQualityJpeg(_quality), _dpi)) {
         err = std::string(T("Cannot write file: ")) + p;
         return false;
     }
     savedPath = p;
     rememberCrop();
+    _lastSaved = p;
+    _lastSavedSrc = _path;
+    _lastSavedRow = -1;
+    _lastSavedPage = -1;
     if (_results.size() < 400) {
         _results.push_back(p);
         if (_rowPage.size() != _list.size()) _rowPage.assign(_list.size(), -1);
-        if (_listSel >= 0 && _listSel < (int)_rowPage.size())
+        if (_listSel >= 0 && _listSel < (int)_rowPage.size()) {
             _rowPage[(size_t)_listSel] = (int)_results.size() - 1;
+            _lastSavedRow = _listSel;
+        }
+        _lastSavedPage = (int)_results.size() - 1;
     }
     if (!_path.empty()) qwProgressMark(_path, p);   // survives a restart
     qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
@@ -1787,6 +1871,14 @@ void QwUi::key(int code, bool shift) {
         case QW_KEY_N: newTask(); break;
         case QW_KEY_O: _req = QW_REQ_OPEN; break;
         case QW_KEY_SAVE_AS: _req = QW_REQ_SAVE_AS; break;
+        case QW_KEY_UNDO_SAVE: {
+            // One key, both directions: the second press puts back what the first took away.
+            std::string ue;
+            if (canUndoSave()) { if (!undoSave(ue) && !ue.empty()) setStatus(ue); }
+            else if (canRedoSave()) { if (!redoSave(ue) && !ue.empty()) setStatus(ue); }
+            else setStatus(T("There is no save to take back"));
+            break;
+        }
         case QW_KEY_V: _req = QW_REQ_PASTE; break;
         case QW_KEY_I: detect(); break;
         case QW_KEY_Z: undo(); break;

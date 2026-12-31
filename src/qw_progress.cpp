@@ -221,6 +221,13 @@ bool fieldToCrop(const std::string& field, QwCropRecord* rec) {
 
 }  // namespace
 
+void qwProgressForget(const std::string& srcPath) {
+    if (srcPath.empty()) return;
+    load();
+    Store& s = store();
+    if (s.kv.erase(srcPath) > 0) save();
+}
+
 bool qwProgressCrop(const std::string& srcPath, QwCropRecord* out) {
     if (!out || srcPath.empty()) return false;
     load();

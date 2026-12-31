@@ -223,6 +223,7 @@ drifts, which is what the fine-tuning is for.
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
 | Move a row's page up / down in the PDF | Alt+↑ / Alt+↓ (Windows, Linux; macOS uses Process ▸ Pages) |
+| Take the last save back (or put it back) | ⌥⌘R (macOS), Alt+R (Windows, Linux) |
 | Take a row's page out of the PDF | Alt+Delete (Windows, Linux) |
 | Put removed pages back | Alt+Z (Windows, Linux) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
@@ -329,6 +330,18 @@ The two window builds have no page list to click in, so the same four operations
 and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that row's page one place,
 **Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a
 row first — the page being moved is the one that row produced, not the one at the top of the list.
+
+## Taking a save back
+
+A page saved in haste is one key away from undone: **⌥⌘R** (macOS, Process ▸ **Take the last save
+back**) or **Alt+R** on the two window builds. The result file is moved aside to
+`<name>.undone` rather than deleted, it leaves this PDF, the row loses its tick, and the source comes
+back with its corners still in place — so the usual fix is Refine or quality, then Return. Press the
+same key again and the file goes back to its name, to its page and to the list, tick and all.
+
+Only the last save is kept, and saving anything new replaces what was moved aside, so no pile of
+`.undone` files accumulates. **New task** forgets the history. Deleting the `.undone` file by hand is
+the same as saying the page is really gone.
 
 ## Saving where you want
 

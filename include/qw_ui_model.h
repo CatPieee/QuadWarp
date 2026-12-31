@@ -52,7 +52,7 @@ enum QwKey {
     // Page operations on the row under the cursor. macOS drives these from Process ▸ Pages;
     // the two windows have no page list, so they send them as Alt + arrow / Delete / Z.
     QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK,
-    QW_KEY_SAVE_AS
+    QW_KEY_SAVE_AS, QW_KEY_UNDO_SAVE
 };
 
 // ---- requests the back end has to serve ----
@@ -166,6 +166,12 @@ public:
     // Save to a path someone picked: the same pixels Save produces, with the name and format
     // taken from the path. ".pdf" writes a one-page PDF on this session's sheet size.
     bool saveAs(const std::string& targetUtf8, std::string& err);
+    // Take the last save back, and put it back again. The result file is moved aside rather than
+    // deleted, so nothing a person could not recover is ever destroyed.
+    bool undoSave(std::string& err);
+    bool redoSave(std::string& err);
+    bool canUndoSave() const;
+    bool canRedoSave() const;
     // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it
     // moved. `invert` flips the toggle for this one call (the Cmd/Ctrl override).
     bool snapPointToCorner(float& ix, float& iy, bool invert = false) const;
@@ -286,6 +292,11 @@ private:
     // Which page each row stands for, kept by the three edits (save / remove / move) so that
     // drawing a row does not have to ask the ledger and hit the disk once per frame.
     std::vector<int> _rowPage;
+    // The last result written in this session, so it can be taken back: where it went, what it
+    // came from, which row it ticked and which page it took.
+    std::string _lastSaved, _lastSavedSrc;
+    int _lastSavedRow = -1;
+    int _lastSavedPage = -1;
     void recomputeRowPages();
     bool renderOut(Img& out, QwRefineResult& refined, std::string& err);
     void rememberCrop();            // the corners this file was left with, into the ledger

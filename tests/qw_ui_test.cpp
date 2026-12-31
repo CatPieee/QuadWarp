@@ -901,6 +901,59 @@ static void saveAsPass(const char* sample) {
     for (const auto& p : {png, jpg, pdf}) fs::remove(fs::u8path(p), ec);
 }
 
+// Taking a save back, and putting it back: one key both ways, and nothing is ever deleted.
+static void undoSavePass(const char* sample) {
+    printf("\n-- taking a save back --\n");
+    freshLedger();
+    std::error_code ec;
+    const std::string src = scratchPath("undo_save.jpg");
+    fs::copy_file(fs::u8path(sample), fs::u8path(src), fs::copy_options::overwrite_existing, ec);
+    check(!ec, "sample copied for the undo pass");
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(src.c_str(), err), "undo pass loads");
+    std::string saved;
+    std::string e2;
+    check(ui.applyWarp(saved, e2), "a page is saved");
+    check(fs::exists(fs::u8path(saved)), "the result is on disk");
+    check(qwProgressDone(src), "and the ledger calls it done");
+    const int pages = ui.pageCount();
+    check(pages >= 1, "it joined this PDF");
+
+    check(ui.canUndoSave(), "there is a save to take back");
+    std::string e3;
+    check(ui.undoSave(e3), "taking it back works");
+    check(!fs::exists(fs::u8path(saved)), "the result name is free again");
+    check(fs::exists(fs::u8path(saved + ".undone")), "the bytes were moved aside, not deleted");
+    check(ui.pageCount() == pages - 1, "the page left this PDF");
+    check(!qwProgressDone(src), "the row is not done any more");
+    check(!ui.canUndoSave() && ui.canRedoSave(), "the same key now leads back");
+
+    std::string e4;
+    check(ui.redoSave(e4), "putting it back works");
+    check(fs::exists(fs::u8path(saved)) && !fs::exists(fs::u8path(saved + ".undone")),
+          "the file is where it was and the aside copy is gone");
+    check(ui.pageCount() == pages, "the page is back in this PDF");
+    check(qwProgressDone(src), "and the ledger says done again");
+
+    // one generation only: saving again replaces what an earlier undo moved aside
+    std::string e5;
+    check(ui.undoSave(e5), "taken back a second time");
+    check(fs::exists(fs::u8path(saved + ".undone")), "the aside copy is there again");
+    std::string saved2;
+    std::string e6;
+    check(ui.applyWarp(saved2, e6), "saved again while an aside copy exists");
+    check(!fs::exists(fs::u8path(saved + ".undone")),
+          "the older aside copy is replaced, not piled up");
+    check(fs::exists(fs::u8path(saved2)), "the new result is on disk");
+
+    ui.newTask();
+    check(!ui.canUndoSave() && !ui.canRedoSave(), "a new task forgets the history");
+    for (const auto& p : {src, saved, saved2, saved + ".undone"}) fs::remove(fs::u8path(p), ec);
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -943,6 +996,7 @@ int main(int argc, char** argv) {
     pageKeyPass(sample);
     cropPass(sample);
     saveAsPass(sample);
+    undoSavePass(sample);
     meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");

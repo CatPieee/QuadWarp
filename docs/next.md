@@ -18,7 +18,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 7 | Windows CI has been red at the Test step since 2026-12-30 | S | yes — under Wine, see the note | **done, 1.7.10** |
 | 8 | Remember the corners of an image it has already seen | M | yes | **done, 1.8.0** |
 | 9 | Save As: pick the folder, the name and the format, once | S/M | model yes, the Windows dialog by compile | **done, 1.8.0** |
-| 10 | Undo a save: put the previous version of a file back | S | yes | open |
+| 10 | Undo a save: put the previous version of a file back | S | yes | **done, 1.8.1** |
 | 11 | A scan job that survives closing the app | M | yes | open |
 
 ## Definition of done, for every item
@@ -246,7 +246,7 @@ the suggested rect and rebuilding fonts.
 **Assertions.** None possible on macOS. What can be done here: a compile-only check through CI, a
 careful read of every `CreateFont`/`MoveWindow`, and a request for one screenshot from you at 150%.
 
-## 10. Undo a save — open
+## 10. Undo a save — done (1.8.1)
 
 **Why.** Undo covers the corners, not the files. Batch work at speed produces the occasional wrong
 page — four corners on the wrong photograph, Refine left on straighten, the wrong quality — and the
@@ -266,6 +266,17 @@ piling up. A Save As never produces a `.bak`: it does not overwrite anything the
 `.bak` holding the first bytes; the redo command restores the first state and the `.bak` holds the
 second, so it works both ways; closing the task removes the `.bak`; a Save As over an existing file
 creates none. macOS side: the menu item appears only when there is something to redo.
+
+**Done.** The shape changed once the code was open: `applyWarp` picks a free name (`_rectified`,
+`_rectified2`, …), so a save never overwrote anything and a `.bak` would never have existed. What
+"undo" has to take back is therefore the file that was just added, not replaced — the result moves to
+`<name>.undone`, leaves `_results` (with `_rowPage` and `_removed` shifted), loses its tick through
+the new `qwProgressForget` (which keeps the corners from #8), and `QW_KEY_UNDO_SAVE` becomes
+`redoSave` on the second press: back to its name, its page index, its tick, its ledger row. One
+generation, replaced by the next save. macOS: Process ▸ Take the last save back (⌥⌘R); Windows and
+Linux: Alt+R through `mapPageKey`. Assertions in `qw_ui_test`: 23 of them, both directions, the page
+count going down and back, the `.undone` file appearing and being replaced, and `newTask` clearing
+the history.
 
 ## 11. A scan job that survives closing the app — open
 

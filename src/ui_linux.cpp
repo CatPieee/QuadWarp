@@ -420,6 +420,7 @@ int mapPageKey(KeySym ks) {
         case XK_Down: return QW_KEY_PAGE_DOWN;
         case XK_Delete: return QW_KEY_PAGE_OUT;
         case XK_z: case XK_Z: return QW_KEY_PAGES_BACK;
+        case XK_r: case XK_R: return QW_KEY_UNDO_SAVE;   // Alt+R: take the last save back
         default: return QW_KEY_NONE;
     }
 }

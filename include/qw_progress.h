@@ -16,6 +16,10 @@ bool qwProgressDone(const std::string& srcPath, std::string* outPath = nullptr);
 // Remember that `srcPath` produced `outPath` (pass "" when the result was only copied).
 void qwProgressMark(const std::string& srcPath, const std::string& outPath);
 
+// Drop the result mark for a source, keeping any other record (the corners) intact. Used when a
+// save is taken back, so the file shows up as still to do.
+void qwProgressForget(const std::string& srcPath);
+
 // Where the record lives, for --help and troubleshooting.
 std::string qwProgressFilePath();
 

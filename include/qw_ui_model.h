@@ -47,7 +47,10 @@ enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
     QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I,
-    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q, QW_KEY_M
+    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q, QW_KEY_M,
+    // Page operations on the row under the cursor. macOS drives these from Process ▸ Pages;
+    // the two windows have no page list, so they send them as Alt + arrow / Delete / Z.
+    QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK
 };
 
 // ---- requests the back end has to serve ----
@@ -150,6 +153,10 @@ public:
     bool movePage(int from, int to);   // to = where it should end up, not an offset
     int removedPageCount() const { return (int)_removed.size(); }
     void restorePages();               // put back everything removed, in its old places
+    // Which page belongs to this list row: the result recorded for it, if it is still in the
+    // PDF. -1 for a row that was never saved, or whose page has been taken out.
+    int pageOfRow(int row) const;
+    int selectedPage() const { return pageOfRow(_listSel); }
     // One PDF of everything this run produced, in list order: the finished pages of the
     // batch followed (or replaced) by the result of the current image.
     bool savePdf(std::string& savedPath, std::string& err);

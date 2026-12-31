@@ -621,6 +621,18 @@ int mapKey(WPARAM vk) {
     }
 }
 
+// Alt + arrow / Delete / Z are the page operations. This window has no page list to click in,
+// so the same four model calls macOS has in its Pages menu are reachable from the keyboard.
+int mapPageKey(WPARAM vk) {
+    switch (vk) {
+        case VK_UP: return QW_KEY_PAGE_UP;
+        case VK_DOWN: return QW_KEY_PAGE_DOWN;
+        case VK_DELETE: return QW_KEY_PAGE_OUT;
+        case 'Z': return QW_KEY_PAGES_BACK;
+        default: return QW_KEY_NONE;
+    }
+}
+
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_PAINT:
@@ -718,8 +730,19 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             requestRedraw();
             return 0;
         }
+        case WM_SYSKEYDOWN:   // Alt + a key: WM_KEYDOWN never sees these
         case WM_KEYDOWN: {
             if (!gUi) return 0;
+            const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if (alt) {
+                const int pk = mapPageKey(wp);
+                if (pk) {
+                    gUi->key(pk, false);
+                    requestRedraw();
+                    return 0;   // also keeps Alt from reaching the system menu
+                }
+            }
+            if (msg == WM_SYSKEYDOWN) break;
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             if (ctrl && wp == 'C') {                          // copy the warped result
                 copyResult();

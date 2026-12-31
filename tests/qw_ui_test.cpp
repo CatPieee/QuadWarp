@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -663,6 +664,79 @@ static void pagePass(const char* sample) {
     }
 }
 
+// The page keys: Windows and Linux have no page list to click in, so each row is asked for the
+// page its own save produced, and Alt + arrow / Delete / Z are what moves, drops and restores it.
+static void pageKeyPass(const char* sample) {
+    printf("\n-- page keys --\n");
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) /
+                         ("qw_page_keys_" + std::to_string((long long)std::time(nullptr)));
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    std::vector<std::string> inputs;
+    for (int i = 0; i < 3; ++i) {
+        const fs::path p = dir / ("src" + std::to_string(i) + ".png");
+        fs::copy_file(fs::u8path(sample), p, fs::copy_options::overwrite_existing, ec);
+        inputs.push_back(p.u8string());
+    }
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    ui.setEnhance(QW_ENH_OFF);
+    ui.setRefine(QW_REFINE_OFF);
+    std::string err, path, e;
+    check(ui.openList(inputs, err), "three images open as one batch");
+    for (int i = 0; i < 3; ++i) {
+        check(ui.selectIndex(i, err), "row by row");
+        check(ui.applyWarp(path, e), "and each row writes its own page");
+    }
+    check(ui.pageCount() == 3, "three pages came out of it");
+    check(ui.pageOfRow(0) == 0 && ui.pageOfRow(1) == 1 && ui.pageOfRow(2) == 2,
+          "each row knows which page it made");
+    check(ui.pageOfRow(-1) == -1 && ui.pageOfRow(9) == -1, "and a row that is not there knows none");
+
+    // Alt+↑ on the last row: the page follows that row, the order changes
+    ui.selectIndex(2, err);
+    check(ui.selectedPage() == 2, "the selected row is page three");
+    const std::string p0 = *ui.pageAt(0), p1 = *ui.pageAt(1), p2 = *ui.pageAt(2);
+    ui.key(QW_KEY_PAGE_UP, false);
+    check(*ui.pageAt(0) == p0 && *ui.pageAt(1) == p2 && *ui.pageAt(2) == p1,
+          "Alt+Up moves that page one place up");
+    check(ui.pageOfRow(2) == 1, "and the row still knows which page is its own");
+
+    // Alt+↓ walks it back down, and stops at the end instead of wrapping
+    ui.key(QW_KEY_PAGE_DOWN, false);
+    check(*ui.pageAt(2) == p2 && ui.pageOfRow(2) == 2, "Alt+Down moves it back down");
+    ui.key(QW_KEY_PAGE_DOWN, false);
+    check(ui.pageOfRow(2) == 2, "at the last page a further Alt+Down changes nothing");
+    check(std::string(ui.status()) == T("That page is already last"), "and says so");
+
+    ui.selectIndex(0, err);
+    ui.key(QW_KEY_PAGE_UP, false);
+    check(ui.pageOfRow(0) == 0, "at the first page Alt+Up changes nothing either");
+    check(std::string(ui.status()) == T("That page is already first"), "and says so");
+
+    // Alt+Delete takes the row's page out of the PDF, Alt+Z puts it back where it was
+    const std::string own = *ui.pageAt(0);
+    ui.key(QW_KEY_PAGE_OUT, false);
+    check(ui.pageCount() == 2 && ui.removedPageCount() == 1, "Alt+Delete drops it from the PDF");
+    check(ui.pageOfRow(0) == -1, "and the row is no longer in it");
+    check(fs::exists(fs::u8path(own)), "the file it came from is still on disk");
+    ui.key(QW_KEY_PAGE_OUT, false);
+    check(ui.pageCount() == 2 && std::string(ui.status()) == T("That row is not in this PDF"),
+          "pressing it again on the same row says the row is not in the PDF");
+    ui.key(QW_KEY_PAGES_BACK, false);
+    check(ui.pageCount() == 3 && *ui.pageAt(0) == own, "Alt+Z puts it back in its old place");
+    ui.key(QW_KEY_PAGES_BACK, false);
+    check(std::string(ui.status()) == T("No pages to bring back"), "with nothing left to restore");
+
+    for (const auto& p : {p0, p1, p2}) {
+        std::error_code ec2;
+        fs::remove(fs::u8path(p), ec2);
+    }
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -702,6 +776,7 @@ int main(int argc, char** argv) {
     chromePass(sample);
     exportPass(sample);
     pagePass(sample);
+    pageKeyPass(sample);
     meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");

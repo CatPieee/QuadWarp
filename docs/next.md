@@ -14,7 +14,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 3 | Edge-midpoint control points | L | yes | **done, 1.7.4** |
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | **done, 1.7.5** |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
-| 6 | Page keys where there is no page list (Windows, Linux) | M | partly — model side yes, the two windows only by CI compile | open |
+| 6 | Page keys where there is no page list (Windows, Linux) | M | model side yes, the two windows only by CI compile | **done, 1.7.8** |
 | 7 | Windows CI has been red at the Test step since 2026-12-30 | S | no — needs the log | open, see the note |
 
 ## Definition of done, for every item
@@ -107,20 +107,27 @@ grid lines (sample a gradient image and check the second derivative).
 **Risk.** This is where sharpness dies if the mesh interpolates in the wrong space. Keep the
 existing supersample/downscale path and only change where the source coordinate comes from.
 
-## 6. Page keys for Windows and Linux — open
+## 6. Page keys for Windows and Linux — done (1.7.8)
 
 **Why.** 1.7.2 put the page list behind **Process ▸ Pages** on macOS, and 1.7.4/1.7.5 left Windows
 and Linux with the model API but no way to reach it: no rows to click, no keys. Those two builds
-can reorder the batch, but a page cannot be dropped from the PDF at all.
+could reorder the batch, but a page could not be dropped from the PDF at all.
 
-**Shape.** Four new model keys — page up, page down, page out of the PDF, pages back — handled in
-`QwUi::key()` against the page that belongs to the current row, plus the i18n strings the status
-line needs. Then one modifier chord per front end: `Alt+Up/Down/Delete/Z` on Windows, `Alt` (Mod1)
-on X11. macOS keeps its menu, and picks up the same model calls.
+**What shipped.** Four model keys — `QW_KEY_PAGE_UP`, `QW_KEY_PAGE_DOWN`, `QW_KEY_PAGE_OUT`,
+`QW_KEY_PAGES_BACK` — handled in `QwUi::key()` against `selectedPage()`, which is
+`pageOfRow(_listSel)`: `qwProgressDone` names the row's result, and that path is found in
+`_results`. No new state, and pages stay the single source of truth. Win32 sends `Alt+Up/Down/
+Delete/Z` (`WM_SYSKEYDOWN` had to be handled — Alt chords never arrive as `WM_KEYDOWN`), X11 sends
+`Mod1Mask` chords. Edge presses say "already first" / "already last" instead of doing nothing
+quietly; a row that is not in the PDF says so; `Alt+Z` with nothing removed says "no pages to bring
+back". Four i18n strings and a tooltip line went in with them.
 
-**Verify.** `qw_ui_test`: three saved pages, press the keys, check the PDF page count and order
-(that part is real here). The two window front ends only get the key mapping, and that is
-compile-and-read only — same limit as 1.7.5.
+**Verified.** `qw_ui_test` `pageKeyPass`: a three-image batch in a scratch folder, three real pages,
+each row knows its own page, `Alt+Up` on the last row swaps the order and the row keeps pointing at
+its page, `Alt+Down` walks it back and stops at the edge with the status line saying so, `Alt+Delete`
+drops the page (file still on disk) and the row is then out of the PDF, `Alt+Z` puts it back in its
+old place. 176 PASS / 0 FAIL. The two front ends are still compile-and-read only, as with 1.7.5 —
+the Win32 and X11 key mapping is only exercised by the CI build.
 
 ## 7. The Windows test failure — open, needs the log
 

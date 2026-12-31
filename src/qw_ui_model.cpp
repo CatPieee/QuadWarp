@@ -875,6 +875,17 @@ bool QwUi::movePage(int from, int to) {
     return true;
 }
 
+int QwUi::pageOfRow(int row) const {
+    if (row < 0 || row >= (int)_list.size()) return -1;
+    // The same ledger the batch list is rebuilt from: a row's finished result is the page it
+    // stands for. Paths are unique because every save picks a name that does not exist yet.
+    std::string out;
+    if (!qwProgressDone(_list[(size_t)row], &out) || out.empty()) return -1;
+    for (size_t k = 0; k < _results.size(); k++)
+        if (_results[k] == out) return (int)k;
+    return -1;
+}
+
 void QwUi::restorePages() {
     if (_removed.empty()) return;
     // Ascending by place, so each insert lands where it was taken from.
@@ -1642,6 +1653,30 @@ void QwUi::key(int code, bool shift) {
         case QW_KEY_RIGHT: nudgePoint(+1, 0, shift ? 10 : 1); break;
         case QW_KEY_UP:    nudgePoint(0, -1, shift ? 10 : 1); break;
         case QW_KEY_DOWN:  nudgePoint(0, +1, shift ? 10 : 1); break;
+        // Page operations on the row under the cursor. The same model calls the macOS menu
+        // uses; the two windows send them as Alt + arrow / Delete / Z, because they have no
+        // page list to click in.
+        case QW_KEY_PAGE_UP:
+        case QW_KEY_PAGE_DOWN: {
+            const int page = selectedPage();
+            if (page < 0) { setStatus(T("That row is not in this PDF")); break; }
+            const int to = page + (code == QW_KEY_PAGE_UP ? -1 : +1);
+            // movePage clamps and refuses a move that changes nothing, so an edge is silent
+            // without this line.
+            if (!movePage(page, to))
+                setStatus(to < 0 ? T("That page is already first") : T("That page is already last"));
+            break;
+        }
+        case QW_KEY_PAGE_OUT: {
+            const int page = selectedPage();
+            if (page < 0) setStatus(T("That row is not in this PDF"));
+            else removePage(page);      // says how many pages are left
+            break;
+        }
+        case QW_KEY_PAGES_BACK:
+            if (removedPageCount() == 0) setStatus(T("No pages to bring back"));
+            else restorePages();        // says how many came back
+            break;
         default: break;
     }
 }

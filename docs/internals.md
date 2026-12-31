@@ -294,6 +294,16 @@ the command reports "that row is not in this PDF". The keys are model-level enum
 macOS side keeps its own menu items, because a list is a view concern and the shared model has no
 view.
 
+Windows and Linux have no list UI to hang a menu on, so 1.7.8 put the four operations in the model
+as keys — `QW_KEY_PAGE_UP`, `QW_KEY_PAGE_DOWN`, `QW_KEY_PAGE_OUT`, `QW_KEY_PAGES_BACK` — and each
+front end maps Alt to them (`WM_SYSKEYDOWN` on Win32, `Mod1Mask` on X11; Alt chords arrive as
+`WM_SYSKEYDOWN`, never `WM_KEYDOWN`, which is why that case had to be added). They act on
+`selectedPage()`, which is `pageOfRow(_listSel)`: the row's result path comes from
+`qwProgressDone(src, &out)` — the same ledger the batch list is rebuilt from, so no new state — and
+that path is found in `_results`. A row that was never saved, or whose page has been dropped, gets
+`-1` and the status line says "That row is not in this PDF". Pages are unique in `_results` because
+every save picks a name that does not exist yet, so the first match is the right one.
+
 ## PDF
 
 `include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no

@@ -222,6 +222,9 @@ drifts, which is what the fine-tuning is for.
 | Straighten every edge | M |
 | Start over | R |
 | Fit to window | Cmd+F (Ctrl+F) |
+| Move a row's page up / down in the PDF | Alt+↑ / Alt+↓ (Windows, Linux; macOS uses Process ▸ Pages) |
+| Take a row's page out of the PDF | Alt+Delete (Windows, Linux) |
+| Put removed pages back | Alt+Z (Windows, Linux) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
 | Skip the magnet for one point | hold Cmd (Ctrl) while clicking or dragging |
 | Warp | Return |
@@ -308,8 +311,12 @@ On macOS, select a row in the list on the left and use **Process ▸ Pages**:
 The status line counts what is left — "Removed from the PDF (1 page left)", "Moved to page 2 of 2",
 "All 2 pages are back" — and the PDF button exports exactly the list you see. Rows that are not part
 of this session's PDF (an older result already on disk, say) answer "that row is not in this PDF"
-instead of silently doing nothing. Windows and Linux have the same page operations in the shared
-model, but no list affordance yet.
+instead of silently doing nothing.
+
+The two window builds have no page list to click in, so the same four operations are on the keyboard
+and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that row's page one place,
+**Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a
+row first — the page being moved is the one that row produced, not the one at the top of the list.
 
 ## Bending an edge
 

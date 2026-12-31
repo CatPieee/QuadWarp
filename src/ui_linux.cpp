@@ -412,6 +412,18 @@ bool resizeFb(Gfx& g, int w, int h) {
     return true;
 }
 
+// Alt (Mod1) + arrow / Delete / Z are the page operations. This window has no page list to
+// click in, so the four model calls macOS has in its Pages menu are reachable from the keys.
+int mapPageKey(KeySym ks) {
+    switch (ks) {
+        case XK_Up: return QW_KEY_PAGE_UP;
+        case XK_Down: return QW_KEY_PAGE_DOWN;
+        case XK_Delete: return QW_KEY_PAGE_OUT;
+        case XK_z: case XK_Z: return QW_KEY_PAGES_BACK;
+        default: return QW_KEY_NONE;
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -546,6 +558,10 @@ int main(int argc, char** argv) {
                 case KeyPress: {
                     KeySym ks = XLookupKeysym(&ev.xkey, 0);
                     bool ctrl = (ev.xkey.state & ControlMask) != 0;
+                    if (ev.xkey.state & Mod1Mask) {                 // Alt: page operations
+                        const int pk = mapPageKey(ks);
+                        if (pk) { ui.key(pk, false); break; }
+                    }
                     if (ctrl && (ks == XK_c || ks == XK_C)) {          // copy the warped result
                         copyResult(g, ui);
                         break;

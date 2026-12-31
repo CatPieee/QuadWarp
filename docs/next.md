@@ -15,7 +15,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | **done, 1.7.5** |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 | 6 | Page keys where there is no page list (Windows, Linux) | M | model side yes, the two windows only by CI compile | **done, 1.7.8** |
-| 7 | Windows CI has been red at the Test step since 2026-12-30 | S | no — needs the log | open, see the note |
+| 7 | Windows CI has been red at the Test step since 2026-12-30 | S | no — needs the log | open; Wine repro in progress, see the note |
 
 ## Definition of done, for every item
 
@@ -139,6 +139,17 @@ Ubuntu job went green. Windows still fails, so there is a second, Windows-only c
 The job log cannot be read from here: the Actions log endpoint wants repository admin rights, and
 `gh` is not installed. What would settle it: the last dozen lines of that step from the Actions
 page, or a token, or a local MinGW build to run under Wine.
+
+**Where the Wine route stands (2026-12-31).** The build box (`vm`) is Ubuntu 22.04 with passwordless
+sudo, and its `apt` was pointed at `archive.ubuntu.com`, which answers 503 from there; switching
+`/etc/apt/sources.list` to `mirrors.aliyun.com` fixed the index and `apt-get update` now runs clean.
+`g++-mingw-w64-x86-64` (the full `mingw-w64` metapackage also pulls the i686 half, which is not
+needed) is downloading at roughly a few hundred KB/s, so the cross compiler was not usable inside
+the hour. Next step once it lands: cross-compile `qw_test` and `qw_ui_test` for Win32, `apt-get
+install wine64`, run them under Wine, and read the failing assertion directly. That is the same
+binary stb backend and the same C++ as the Windows job, so a repro there is worth more than guessing.
+Note for next time: kill a stuck `apt-get` before starting another — the dpkg frontend lock makes
+every later install fail instantly.
 
 ## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 

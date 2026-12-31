@@ -47,11 +47,15 @@ do not, they need no new dependency, and they are cheap to test:
 - **File size in the status line** after every save, because "is this small enough to email" is
   the question the next click always asks.
 
-## Next, in order, when there is another hour
+## Next
 
-1. Page reorder / delete before the PDF (needs a list UI, so it is not a one-hour item).
-2. Quality presets exposed in the UI (the save path already takes quality; only the control is missing).
-3. Edge-midpoint control points for a page the four corners cannot describe (a folded corner).
-4. Windows DPI awareness — needs a 150% machine to verify on, which this one is not.
-5. OCR, if it is wanted: a per-platform adapter behind one interface, greyed out where the
-   platform has nothing. Searchable PDF would follow from the same text layer.
+Split out into `docs/next.md`, one item at a time, with the files to touch, the assertions to add
+and what "done" means for each:
+
+1. Quality presets in the UI — the save path already takes a quality, only the control is missing.
+2. Page reorder and delete before the PDF — a page list, editable, that the PDF is written from.
+3. Edge-midpoint control points — a page with a folded corner is not a quadrilateral.
+4. Windows DPI awareness — needs a 150% Windows screen to verify on, which this one is not.
+5. OCR and searchable PDF — parked, with the reasons written down in `docs/next.md`.
+
+This list is the short version; `docs/next.md` is the one that gets edited as items are picked up.

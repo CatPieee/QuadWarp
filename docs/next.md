@@ -1,0 +1,139 @@
+# The work queue
+
+_Started 2026-12-31, after 1.7.0. One item at a time, in this order. Tick a box when it is
+shipped, not when it is coded._
+
+Order is by what can be finished and verified on this machine first, not by how impressive it
+looks in a changelog: #1 and #2 are small and testable here, #3 is the real geometry work, #4
+cannot be verified without a Windows box, #5 is a decision rather than a task.
+
+| # | Item | Size | Verify here? | Status |
+| --- | --- | --- | --- | --- |
+| 1 | Quality presets in the UI | S | yes | open |
+| 2 | Page reorder and delete before the PDF | M | yes | open |
+| 3 | Edge-midpoint control points | L | yes | open |
+| 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | open |
+| 5 | OCR and searchable PDF | XL | — | parked, see the note |
+
+## Definition of done, for every item
+
+1. Preview and file go through the same path — the panel must not show something the saved file
+   is not.
+2. Assertions added where they can be: `tests/qw_test.cpp` for anything pure, `tests/qw_ui_test.cpp`
+   for model state and file output, `QW_SELFTEST=1` for the macOS window when the change is
+   visible.
+3. All four docs touched when they apply: `README.md` + `README.中文.md` (one line each),
+   `docs/manual.md` (what the user sees), `docs/internals.md` (the mechanism), `docs/roadmap.md`
+   (Done row).
+4. One screenshot of the state, checked by eye, not just by the assertions.
+5. Version bumped if the item lands alone, commit message a sentence of plain English, `main`
+   pushed, working tree clean.
+
+## 1. Quality presets in the UI — open
+
+**Why.** The save path already takes a quality (`saveImageFile(img, path, 95, dpi)`) and the
+status line already reports the resulting size, but the number 95 is buried in the code. "Will
+this fit in one email" is the question every scan app answers with a preset.
+
+**Where.**
+
+- `include/qw_ui_model.h`, `src/qw_ui_model.cpp` — `_quality` member, `setQuality()`,
+  `qualityLabel()`, read from defaults key `Quality` (default `QW_QUAL_HIGH`).
+- `src/qw_ui.mm` — a fourth state on an existing cycling button, or a `Quality` submenu under
+  **Process**. Prefer the menu: the toolbar already has thirteen controls and the four things
+  users touch most are not quality.
+- `src/ui_win32.cpp`, `src/ui_linux.cpp` — same menu equivalent; they draw their own popups, so
+  check what the existing `输出比例` popup does and reuse it.
+- `src/qw_i18n.cpp` — `Quality: High / Balanced / Small`, `High`, `Balanced`, `Small`.
+
+**Steps.** Map the three presets to 92 / 82 / 70 at JPEG, and to "PNG stays PNG" (quality does not
+apply). Pass `_quality` into every `saveImageFile` call. Show the preset in the status line next to
+the size (`Saved … (1.2 MB, balanced)`).
+
+**Assertions.** Three presets over one 2600×2000 page must give strictly decreasing byte counts;
+the preset must survive a model reload; JPEG quality 0 or 100 out of range must clamp rather than
+produce a broken file.
+
+## 2. Page reorder and delete before the PDF — open
+
+**Why.** The PDF is written in the order the files happened to be saved, and a page saved by
+mistake cannot be taken out. Every scanner app lets you fix both before exporting. With thirty
+pages this is the difference between "one PDF" and "one PDF then a fight in Preview".
+
+**Where.**
+
+- macOS: `_pdfPages` (`NSMutableArray` in `src/qw_ui.mm`), the batch list view that already draws
+  rows, `- (void)doPdf:`.
+- Model (Windows/Linux): `_list`, `_listDone`, `_results` in `include/qw_ui_model.h`;
+  `QwUi::savePdf()`; the sidebar drawing in `drawSidebar()`.
+
+**Steps.** One new idea, used by everything else: the PDF uses a *page list*, which starts as the
+list of files this session wrote, and can then be edited (drop one, move one) without touching the
+files themselves. Row gets a delete affordance that only removes it from the page list; a
+`Undo` / re-add puts it back. Reordering by drag, or by `Cmd/Ctrl+↑ ↓` on the selected row —
+keyboard first, because it is testable and the drag can come later. The status line and the PDF
+menu both read "N pages".
+
+**Assertions.** After removing a page the PDF has one fewer page object; after moving a page the
+first embedded image is the one that moved; a reordered export still opens (xref offsets are
+rebuild-from-scratch, so a mistake here corrupts the file rather than truncating it — check both).
+
+**Risk.** Three front ends, three list renderings. Do the model and macOS first, land it, then port.
+Do not attempt a shared list widget in one sitting.
+
+## 3. Edge-midpoint control points — open
+
+**Why.** Four corners describe a page that is a quadrilateral. A page with a folded corner, a
+spine that curves, or a sheet held down by a thumb is not one, and the warp has to guess. The
+honest fix is to let the user pull the middle of an edge, which is what the better scanners do.
+
+**Where.**
+
+- `include/qw_core.h`, `src/qw_core.cpp` — `warpByQuad()` is the only entry point today. Add a
+  mesh variant: split the quad into an N×N grid in bilinear space, displace the grid by a
+  bilinear-blended offset field driven by the four edge midpoints, then sample as now
+  (4× supersample, area downscale — that part must not change).
+- `include/qw_ui_model.h` — `_edgeMid[4]` offsets in image space, hit-testing, dragging, undo.
+- Front ends — four smaller hollow handles at the edge midpoints; they must not steal hits from
+  the corner handles.
+
+**Assertions.** With all four offsets at zero the output must be **byte-identical** to the old
+`warpByQuad` on a real sample (that is the regression that matters); one offset moved must bend the
+edge toward that side; output size and ratio must not change; the mesh must not leave seams at the
+grid lines (sample a gradient image and check the second derivative).
+
+**Risk.** This is where sharpness dies if the mesh interpolates in the wrong space. Keep the
+existing supersample/downscale path and only change where the source coordinate comes from.
+
+## 4. Windows DPI awareness — open, cannot be verified here
+
+**Why.** `src/ui_win32.cpp` never calls `SetProcessDpiAwarenessContext`, so at 150% Windows
+bitmap-stretches the window: text and corner handles go soft, and the canvas stops being 1:1 with
+the screen.
+
+**Where.** `src/ui_win32.cpp` only. Opt in through `GetProcAddress` (the symbol does not exist on
+older Windows, and the binary must still start there), then replace every literal pixel size with
+`MulDiv(n, dpi, 96)` using `GetDpiForWindow`, and handle `WM_DPICHANGED` by resizing the window to
+the suggested rect and rebuilding fonts.
+
+**Assertions.** None possible on macOS. What can be done here: a compile-only check through CI, a
+careful read of every `CreateFont`/`MoveWindow`, and a request for one screenshot from you at 150%.
+
+## 5. OCR and searchable PDF — parked
+
+**Why it is not in the queue.** Two independent costs, both structural:
+
+1. Recognition is per-platform, and one of the platforms has nothing: Apple Vision
+   (`VNRecognizeTextRequest`) and `Windows.Media.Ocr` both exist and cost little; Linux has no
+   first-party engine, so the button would be permanently greyed out there.
+2. A searchable PDF needs an invisible text layer, which needs a font embedded in the file. Base-14
+   covers Latin only; Chinese text means shipping a font subset, which breaks the one rule this
+   project has kept since the first commit — no third-party runtime, ~1 MB binary.
+
+If it is ever wanted, the shape is: a `QwOcr` interface (`bool recognize(const Img&, std::string&
+text, std::vector<QwWord>& words)`), a per-platform implementation, `Tr 3` text drawn in the
+existing content stream, and a font decision taken separately from the recognition work.
+
+## Done
+
+Nothing yet.

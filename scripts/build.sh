@@ -15,7 +15,8 @@ clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=11.0 \
     -o "$ROOT/.obj/$NAME" \
     "$ROOT/src/qw_core.cpp" "$ROOT/src/qw_enhance.cpp" "$ROOT/src/qw_refine.cpp" "$ROOT/src/qw_pdf.cpp" \
     "$ROOT/src/qw_io.mm" "$ROOT/src/qw_i18n.cpp" "$ROOT/src/qw_theme.cpp" "$ROOT/src/qw_prefs.cpp" \
-    "$ROOT/src/qw_progress.cpp" "$ROOT/src/qw_formats.cpp" "$ROOT/src/qw_cli.cpp" \
+    "$ROOT/src/qw_progress.cpp" "$ROOT/src/qw_job.cpp" "$ROOT/src/qw_tiff.cpp" \
+    "$ROOT/src/qw_formats.cpp" "$ROOT/src/qw_cli.cpp" \
     -DQW_VERSION=\"$VER\" \
     "$ROOT/src/qw_ui.mm" \
     -framework Cocoa -framework ImageIO -framework CoreGraphics \

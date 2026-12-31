@@ -994,6 +994,85 @@ static void tiffPass(const char* sample) {
 // The job that survives closing the app: order, removals and the settings come back tomorrow.
 // Paper, quality and resolution follow the folder: set them once there and the next open brings
 // them back, while a different folder keeps its own.
+// The two deliberate moves through a batch: step past the rows already done, and put every row
+// back in the queue.
+static void redoPass(const char* sample) {
+    printf("\n-- redo all, skip the finished --\n");
+    freshLedger();
+    std::error_code ec;
+    fs::remove(fs::u8path(qwJobPath()), ec);
+    const fs::path dir = fs::u8path(scratchPath("qw_redo_dir"));
+    // a clean slate: a result left over from an earlier run would be read as "already done", which
+    // is the very behaviour this pass is about
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path a = dir / "r1.jpg", b = dir / "r2.jpg", c = dir / "r3.jpg";
+    for (const auto& f : {a, b, c})
+        fs::copy_file(fs::u8path(sample), f, fs::copy_options::overwrite_existing, ec);
+    const std::string sa = a.u8string(), sb = b.u8string(), sc = c.u8string();
+    std::string ra, rb, e;
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    check(ui.openList({sa, sb, sc}, e), "three images open as a batch");
+    check(ui.applyWarp(ra, e), "the first is saved");
+    check(ui.applyWarp(rb, e), "the second is saved");
+    check(ui.listDone(0) && ui.listDone(1) && !ui.listDone(2), "two rows are ticked, the third is not");
+    check(ui.listSel() == 2, "and the cursor moved on to it");
+
+    check(ui.selectIndex(0, e), "back to the first row");
+    ui.key(QW_KEY_SKIP_DONE, false);
+    check(ui.listSel() == 2, "skipping the finished lands on the first row still to do");
+    check(std::string(ui.status()).find("Skipped") != std::string::npos ||
+              std::string(ui.status()).find("跳过") != std::string::npos,
+          "and says how many it went over");
+    ui.key(QW_KEY_SKIP_DONE, false);
+    check(ui.listSel() == 2, "with nothing left to skip it stays put");
+    check(std::string(ui.status()).find("No finished") != std::string::npos ||
+              std::string(ui.status()).find("没有已经") != std::string::npos,
+          "and says so instead of jumping somewhere");
+
+    // Redo all: ticks gone, pages gone, job gone, back to row one -- and the files stay put.
+    check(ui.pageCount() == 2, "two pages are in the list before the redo");
+    ui.key(QW_KEY_REDO_ALL, false);
+    check(ui.pageCount() == 0, "the page list is empty again");
+    check(!ui.listDone(0) && !ui.listDone(1) && !ui.listDone(2), "no row is ticked any more");
+    check(ui.listSel() == 0, "and the cursor is back on the first one");
+    check(!fs::exists(fs::u8path(qwJobPath()), ec), "the job file is gone with it");
+    check(fs::exists(fs::u8path(ra), ec), "the result that was already written is still on disk");
+    check(std::string(ui.status()).find("to do again") != std::string::npos ||
+              std::string(ui.status()).find("重做") != std::string::npos,
+          "the status line says every image is to do again");
+
+    // Reopening the folder does not bring the ticks back: the ledger carries a tombstone, so the
+    // result files sitting next to the sources are not mistaken for work already done.
+    {
+        QwUi again;
+        again.resize(1240, 840);
+        check(again.openList({sa, sb, sc}, e), "the folder opens again");
+        check(!again.listDone(0) && !again.listDone(1) && !again.listDone(2),
+              "and nothing comes back ticked");
+        check(again.listSel() == 0, "so it starts at the first image, not the second");
+        check(again.pageCount() == 0, "with no pages in the PDF either");
+    }
+
+    // Saving again ticks the row once more, so a redo is not a one-way door.
+    ui.applyWarp(ra, e);
+    check(ui.listDone(0), "a re-saved row is ticked again");
+
+    // An empty list refuses both moves instead of doing something odd.
+    QwUi fresh;
+    fresh.resize(1240, 840);
+    std::string ferr;
+    check(!fresh.redoAllBatch(ferr) && !ferr.empty(), "redo all with no list says why");
+    ferr.clear();
+    check(!fresh.skipDone(ferr) && !ferr.empty(), "skip with no list says why");
+
+    fs::remove_all(dir, ec);
+    fs::remove(fs::u8path(qwJobPath()), ec);
+    fs::remove(fs::u8path(qwProgressFilePath()), ec);
+}
+
 static void habitPass(const char* sample) {
     printf("\n-- a folder's habits --\n");
     freshLedger();
@@ -1267,6 +1346,7 @@ int main(int argc, char** argv) {
     saveAsPass(sample);
     undoSavePass(sample);
     jobPass(sample);
+    redoPass(sample);
     habitPass(sample);
     tiffPass(sample);
     meshPass(sample);

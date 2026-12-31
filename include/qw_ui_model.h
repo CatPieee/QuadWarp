@@ -52,7 +52,10 @@ enum QwKey {
     // Page operations on the row under the cursor. macOS drives these from Process ▸ Pages;
     // the two windows have no page list, so they send them as Alt + arrow / Delete / Z.
     QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK,
-    QW_KEY_SAVE_AS, QW_KEY_UNDO_SAVE, QW_KEY_SAVE_TIFF
+    QW_KEY_SAVE_AS, QW_KEY_UNDO_SAVE, QW_KEY_SAVE_TIFF,
+    // The two deliberate batch moves: take the ticks off everything and start over, or step past
+    // the rows already done without touching them.
+    QW_KEY_REDO_ALL, QW_KEY_SKIP_DONE
 };
 
 // ---- requests the back end has to serve ----
@@ -101,6 +104,10 @@ public:
     bool selectIndex(int i, std::string& err);
     bool selectNext(std::string& err);
     bool selectPrev(std::string& err);
+    // Next row that is not done yet, forward only; says how many it stepped over.
+    bool skipDone(std::string& err);
+    // Every row back in the queue: ticks cleared, page list cleared, row one selected.
+    bool redoAllBatch(std::string& err);
     bool sidebarVisible() const { return _list.size() > 1; }
     float sidebarWidth() const { return sidebarVisible() ? 236.f : 0.f; }
     float listRowH() const { return 56.f; }        // one row: thumbnail, name, state

@@ -23,6 +23,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 12 | Folders listed in the order they were scanned | S | yes | **done, 1.9.1** |
 | 13 | Multi-page TIFF output | M | yes | **done, 1.10.0** |
 | 14 | A folder that remembers its paper, quality and resolution | M | yes | **done, 1.11.0** |
+| 15 | Batch, two explicit verbs: skip the finished, redo every image | S | yes | **done, 1.12.0** |
 
 ## Definition of done, for every item
 
@@ -472,3 +473,32 @@ the same folder inherits them too; and the status line says where they came from
 
 **Done.** 1.11.0. Version bumped, `QuadWarp.app` and the dmg rebuilt, both test binaries green on
 macOS (290 assertions in `qw_ui_test`) and under Wine on the Linux box, Windows CI green.
+
+## 15. Batch, two explicit verbs: skip the finished, redo every image — done (1.12.0)
+
+**Why.** A batch found a way to mark a row done but no way to take that back, and no way to say
+"this folder has forty pictures and five are left — put me on the five". The only route to either
+was to finish the batch and clear it, which also threw away the page list.
+
+**Shape.** Two commands, on every platform: *Skip the finished images* (⌥⌘D, `D` on Windows and
+Linux) walks forward to the first row without a tick and says how many it went over, and *Redo
+every image* (⌥⌘A, `A`) clears the ticks, the page list and the job file for the whole list while
+leaving the output files on disk to be overwritten in place. The decay that had to be fixed first:
+`progress.txt` used to forget a row by *deleting its line*, and `qwProgressDone` falls back to
+"there is a result file next to the source" when a row has no line — so a forgotten row came back
+done the moment the folder was opened again. `qwProgressForget` now writes a tombstone, a single
+`-` in the file field, which `qwProgressDone` reads as "not done" before the guess is allowed to
+run. The macOS front end does not hold the model, so it implements both verbs natively against its
+own `_doneIdx` / `_pdfPages` / `_pdfRemoved`.
+
+**Verify.** `qw_test` has the tombstone on its own (forget, still not done after forgetting twice,
+done again once re-marked). `qw_ui_test` has `redoPass`: a three-picture batch with two saved, skip
+landing on the third and saying "skipped 2", a second skip staying put and saying there is nothing
+to skip, redo leaving the page count, the ticks, the selection and the job file empty — and the
+saved pictures still on disk — then reopening the folder in a new session with no ticks left, and
+saving again ticking the row as before. The pass starts from an empty directory, because a result
+left over from an earlier run would itself be read as "already done".
+
+**Done.** 1.12.0. Version bumped, `QuadWarp.app` and the dmg rebuilt, macOS green (`qw_test` all
+passed, 314 assertions in `qw_ui_test`), the 47-check window self-test passed, Wine on the Linux
+box green.

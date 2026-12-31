@@ -447,6 +447,51 @@ bool QwUi::selectPrev(std::string& err) {
     return selectIndex(_listSel - 1, err);
 }
 
+// Step past what is already done without saving anything: the row under the cursor stops being
+// where you look. Forward only, and it says how many rows it went over, because a silent jump is
+// how people lose where they were.
+bool QwUi::skipDone(std::string& err) {
+    const int n = (int)_list.size();
+    if (n == 0) { err = T("No images loaded"); return false; }
+    int over = 0;
+    for (int i = _listSel + 1; i < n; i++) {
+        if (listDone(i)) { over++; continue; }
+        if (!selectIndex(i, err)) return false;
+        if (over > 0) {
+            char msg[192];
+            snprintf(msg, sizeof msg, T("Skipped %d finished ones"), over);
+            setStatus(msg);
+        } else {
+            setStatus(T("Nothing to skip"));
+        }
+        return true;
+    }
+    setStatus(T("No finished rows left below this one"));
+    return false;
+}
+
+// The other direction: everything goes back in the queue. The result files stay on disk — a redo
+// overwrites them on the way past — but their ticks, their pages and the saved job all go.
+bool QwUi::redoAllBatch(std::string& err) {
+    if (_list.empty()) { err = T("No images loaded"); return false; }
+    for (const auto& p : _list) qwProgressForget(p);
+    _listDone.assign(_list.size(), 0);
+    _rowPage.assign(_list.size(), -1);
+    _results.clear();
+    _removed.clear();
+    qwJobClear();
+    _lastSaved.clear();
+    _lastSavedSrc.clear();
+    _lastSavedRow = _lastSavedPage = -1;
+    _dirty = true;
+    if (!selectIndex(0, err)) return false;
+    char msg[192];
+    snprintf(msg, sizeof msg, T("Every image is to do again (%d)"), (int)_list.size());
+    setStatus(msg);
+    toast(msg, false);
+    return true;
+}
+
 void QwUi::advanceAfterSave() {
     if (_list.empty()) return;
     if (_listSel >= 0 && _listSel < (int)_listDone.size()) _listDone[_listSel] = 1;
@@ -2067,6 +2112,16 @@ void QwUi::key(int code, bool shift) {
             // The same page list as the PDF button, in the format scanners speak.
             std::string p, e;
             if (!saveTiff(p, e) && !e.empty()) setStatus(e);
+            break;
+        }
+        case QW_KEY_SKIP_DONE: {
+            std::string e;
+            if (!skipDone(e) && !e.empty()) setStatus(e);
+            break;
+        }
+        case QW_KEY_REDO_ALL: {
+            std::string e;
+            if (!redoAllBatch(e) && !e.empty()) setStatus(e);
             break;
         }
         case QW_KEY_V: _req = QW_REQ_PASTE; break;

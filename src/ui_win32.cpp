@@ -672,6 +672,8 @@ int mapPageKey(WPARAM vk) {
         case 'Z': return QW_KEY_PAGES_BACK;
         case 'R': return QW_KEY_UNDO_SAVE;   // Alt+R: take the last save back
         case 'T': return QW_KEY_SAVE_TIFF;   // Alt+T: the page list as one TIFF
+        case 'D': return QW_KEY_SKIP_DONE;   // Alt+D: step past the rows already done
+        case 'A': return QW_KEY_REDO_ALL;    // Alt+A: every row back in the queue
         default: return QW_KEY_NONE;
     }
 }

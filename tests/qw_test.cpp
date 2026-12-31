@@ -690,6 +690,15 @@ int main(int argc, char** argv) {
         QwCropRecord again;
         check(qwProgressCrop(src, &again) && again.imgW == 2480, "the corners are still there");
 
+        // a row can be sent back to the queue: the mark becomes a tombstone, so a result file
+        // still sitting next to the source does not tick the row off again on the next open
+        qwProgressForget(src);
+        check(!qwProgressDone(src), "a forgotten row is not done any more");
+        qwProgressForget(src);
+        check(!qwProgressDone(src), "forgetting it twice is the same as once");
+        qwProgressMark(src, "");
+        check(qwProgressDone(src), "and saving it again ticks it off");
+
         for (const auto& p : {src, legacy, legacyOut, qwProgressFilePath()})
             fs::remove(fs::u8path(p), ec);
     }

@@ -225,6 +225,8 @@ drifts, which is what the fine-tuning is for.
 | Move a row's page up / down in the PDF | Alt+↑ / Alt+↓ (Windows, Linux; macOS uses Process ▸ Pages) |
 | Take the last save back (or put it back) | ⌥⌘R (macOS), Alt+R (Windows, Linux) |
 | Save the page list as one TIFF | ⌥⌘T (macOS, Process ▸ Save the pages as TIFF…), Alt+T (Windows, Linux) |
+| Skip to the first picture still to do | ⌥⌘D (macOS, Batch ▸ Skip the finished images), `D` (Windows, Linux) |
+| Make the whole batch to do again | ⌥⌘A (macOS, Batch ▸ Redo every image…), `A` (Windows, Linux) |
 | Take a row's page out of the PDF | Alt+Delete (Windows, Linux) |
 | Put removed pages back | Alt+Z (Windows, Linux) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
@@ -305,6 +307,21 @@ file, the current one is highlighted, and saved ones get a tick.
   for dropping several files on the window or on the icon.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
   "All in folder" button.
+
+## Skipping ahead, and starting over
+
+Two verbs in a batch, both under **Batch** on macOS:
+
+- **Skip the finished images** (⌥⌘D, or `D` on Windows and Linux) moves the cursor to the first row
+  without a tick and says "Skipped 2 finished ones". Nothing to skip says "Nothing to skip"; the
+  bottom of the list says there is nothing finished below.
+- **Redo every image…** (⌥⌘A, or `A`) clears every tick, the page list and the resumed job, so the
+  folder starts again from the first picture. The result files on disk are **not** deleted — they are
+  overwritten when you save again — but the app stops treating them as done, so reopening the folder
+  after a redo does not quietly tick them back.
+
+A redo is the way to change the paper size or the quality for a folder you already finished, or to
+talk yourself out of a batch you had half done. It cannot be undone, so it asks first on macOS.
 
 ## Pages before the PDF
 

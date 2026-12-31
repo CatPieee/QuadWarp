@@ -1397,6 +1397,8 @@ static int qwQualityPref(void) {
 - (void)pagesRestore:(id)sender;
 - (void)undoSave:(id)sender;
 - (void)doTiff:(id)sender;
+- (void)batchSkipDone:(id)sender;
+- (void)batchRedoAll:(id)sender;
 - (void)edgesStraight:(id)sender;
 - (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
@@ -2119,6 +2121,22 @@ static const int kRatioCount = 11;
     qualItem.submenu = qualMenu;
     procItem.submenu = procMenu;
 
+    // Batch: the two deliberate moves through a list, so the keyboard is not the only way in.
+    NSMenuItem* batchItem = [NSMenuItem new];
+    [mainMenu addItem:batchItem];
+    NSMenu* batchMenu = [[NSMenu alloc] initWithTitle:TL("Batch")];
+    NSMenuItem* skipItem = [batchMenu addItemWithTitle:TL("Skip the finished images")
+                                               action:@selector(batchSkipDone:)
+                                        keyEquivalent:@"d"];
+    skipItem.target = self;
+    skipItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    NSMenuItem* redoItem = [batchMenu addItemWithTitle:TL("Redo every image…")
+                                               action:@selector(batchRedoAll:)
+                                        keyEquivalent:@"a"];
+    redoItem.target = self;
+    redoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    batchItem.submenu = batchMenu;
+
     NSApp.mainMenu = mainMenu;
 }
 
@@ -2549,6 +2567,58 @@ static BOOL systemPrefersDark(void) {
     [_pdfPages insertObject:page atIndex:(NSUInteger)to];
     [self setStatus:[NSString stringWithFormat:TL("Moved to page %d of %d"),
                                                (int)to + 1, (int)_pdfPages.count]];
+}
+
+// Two deliberate batch moves. Skip steps over the rows already done without touching them; Redo
+// puts every row back in the queue -- the result files stay on disk, they are simply written over
+// on the way past, but their ticks, their pages and the ledger lines saying they are done all go.
+- (void)batchSkipDone:(id)sender {
+    if (_files.count == 0) {
+        [self setStatus:TL("No images loaded")];
+        return;
+    }
+    NSInteger over = 0;
+    for (NSInteger i = _selIdx + 1; i < (NSInteger)_files.count; i++) {
+        if ([_doneIdx containsIndex:(NSUInteger)i]) {
+            over++;
+            continue;
+        }
+        [self loadIndex:i];
+        [self setStatus:over > 0
+                           ? [NSString stringWithFormat:TL("Skipped %d finished ones"), (int)over]
+                           : TL("Nothing to skip")];
+        return;
+    }
+    [self setStatus:TL("No finished rows left below this one")];
+}
+
+- (void)batchRedoAll:(id)sender {
+    if (_files.count == 0) {
+        [self setStatus:TL("No images loaded")];
+        return;
+    }
+    // a redo cannot be undone, and the file names it overwrites are the user's scans: ask first
+    if (_doneIdx.count > 0 && !NSProcessInfo.processInfo.environment[@"QW_SELFTEST"]) {
+        NSAlert* a = [[NSAlert alloc] init];
+        a.messageText = TL("Redo every image?");
+        a.informativeText = TL("The ticks and the page list go away. The saved files stay on disk and "
+                               "are overwritten when you save again.");
+        [a addButtonWithTitle:TL("Redo every image…")];
+        [a addButtonWithTitle:TL("Cancel")];
+        if ([a runModal] != NSAlertFirstButtonReturn) {
+            [self setStatus:TL("Left alone")];
+            return;
+        }
+    }
+    for (NSString* f in _files) qwProgressForget(f.fileSystemRepresentation);
+    [_doneIdx removeAllIndexes];
+    [_pdfPages removeAllObjects];
+    [_pdfRemoved removeAllObjects];
+    [self reloadList];
+    [self refreshListHead];
+    [self loadIndex:0];
+    [self setStatus:[NSString stringWithFormat:TL("Every image is to do again (%d)"),
+                                               (int)_files.count]];
 }
 
 - (void)pageRemove:(id)sender {

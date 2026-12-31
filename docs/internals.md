@@ -365,6 +365,27 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
+### Forgetting a row, without it coming back
+
+`qwProgressForget(src)` used to delete the row's line. That reads correct and is wrong: `qwProgressDone`
+falls back to "does a `<name>_rectified` file sit next to the source" when a source has no line, so the
+moment a forgotten row was asked about again the answer came back "done" from the very result file the
+user wanted to redo. Since 1.12.0 the row is kept with a tombstone in the result field — a single `-`
+(`kNotDone`) — and `qwProgressDone` checks for it before the guess is allowed to run. The crop fields
+are left where they are, so a redo still opens with the corners from last time.
+
+`redoAllBatch` is then thin: `qwProgressForget` for every file in the list, clear the ticks, the page
+list, the removed list and the last-saved memory, `qwJobClear()`, select the first row, say "Every image
+is to do again (3)". Files on disk are deliberately untouched — `applyWarp` overwrites
+`<name>_rectified`, and deleting scans a user may still want is not something a menu item should do.
+
+`skipDone` walks `_listSel + 1 .. n-1` for the first row `qwProgressDone` says no to, counts how many it
+passed, and does not wrap: reaching the end says "No finished rows left below this one" and stays put.
+Both are reachable as `QW_KEY_SKIP_DONE` / `QW_KEY_REDO_ALL`, which is how Windows (`D` / `A`) and
+Linux (`XK_d` / `XK_a`) get them. The macOS front end holds no `QwUi` at all — it keeps `_files`,
+`_doneIdx`, `_pdfPages` and `_pdfRemoved` itself — so `batchSkipDone:` and `batchRedoAll:` are written
+against those four containers directly, which is the price of a window that predates the model.
+
 ## The TIFF writer, and the reader that was missing
 
 `include/qw_tiff.h` + `src/qw_tiff.cpp`, about 250 lines and no dependencies. Header is `II`, 42, and

@@ -26,6 +26,9 @@ struct Store {
     std::map<std::string, std::string> crop;   // source path -> "crop\t..." tail, raw
 };
 
+// The value a forgotten row carries: not a path, so it can never be mistaken for one.
+const char* const kNotDone = "-";
+
 Store& store() {
     static Store s;
     return s;
@@ -120,6 +123,7 @@ bool qwProgressDone(const std::string& srcPath, std::string* outPath) {
     load();
     Store& s = store();
     auto it = s.kv.find(srcPath);
+    if (it != s.kv.end() && it->second == kNotDone) return false;   // sent back to the queue
     if (it != s.kv.end()) {
         if (it->second.empty()) return true;          // result was only copied
         if (exists(it->second)) {
@@ -225,7 +229,12 @@ void qwProgressForget(const std::string& srcPath) {
     if (srcPath.empty()) return;
     load();
     Store& s = store();
-    if (s.kv.erase(srcPath) > 0) save();
+    // A tombstone rather than a deletion: erasing the line would let "a result file sits next to
+    // the source" mark the row done again on the next open, which is exactly what a redo asks not
+    // to happen. The crop record is a separate field, and it is left alone.
+    if (s.kv.find(srcPath) != s.kv.end() && s.kv[srcPath] == kNotDone) return;
+    s.kv[srcPath] = kNotDone;
+    save();
 }
 
 bool qwProgressCrop(const std::string& srcPath, QwCropRecord* out) {

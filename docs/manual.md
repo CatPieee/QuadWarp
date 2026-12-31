@@ -283,6 +283,9 @@ file, the current one is highlighted, and saved ones get a tick.
   page still to do; deleting a result puts that page back in the queue.
 - A single image behaves exactly as before: list hidden, save dialog shown.
 - Step through by hand with `Cmd+]` / `Cmd+[` (macOS) or `Ctrl+Right` / `Ctrl+Left`.
+- Selecting five photos in Finder and choosing **Open** is one batch of five, not five loads in a
+  row: the app waits a tenth of a second for the rest of the selection to arrive. The same is true
+  for dropping several files on the window or on the icon.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
   "All in folder" button.
 

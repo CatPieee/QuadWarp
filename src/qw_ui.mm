@@ -1443,6 +1443,7 @@ static int qwQualityPref(void) {
     NSMutableDictionary<NSString*, id>* _thumbs;   // path -> NSImage, NSNull while loading
     NSInteger _selIdx;
     BOOL _loadingRow;
+    NSMutableArray<NSString*>* _openQueue;   // Finder hands several files over, one call each
 }
 
 static NSString* ratioName(int i) {
@@ -1512,6 +1513,7 @@ static const int kRatioCount = 11;
         if (!ok) fails++;
     };
 
+    NSArray<NSString*>* args0 = NSProcessInfo.processInfo.arguments;
     report(_canvas.pointCount == 4, @"four points detected on load");
 
     // Image coordinates -> window coordinates. Ask the canvas where the photo is drawn, so
@@ -1809,6 +1811,26 @@ static const int kRatioCount = 11;
                @"The straighten action says when there is nothing to do");
     }
 
+    // Two images handed over in one go (Finder's "Open" on a multi-selection, or a drop of
+    // several files) must arrive as one batch instead of one after another.
+    if (args0.count > 1) {
+        NSFileManager* fm3 = NSFileManager.defaultManager;
+        NSString* d3 = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qw_selftest_multi"];
+        [fm3 removeItemAtPath:d3 error:NULL];
+        [fm3 createDirectoryAtPath:d3 withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString* a3 = [d3 stringByAppendingPathComponent:@"one.jpg"];
+        NSString* b3 = [d3 stringByAppendingPathComponent:@"two.jpg"];
+        [fm3 copyItemAtPath:args0[1] toPath:a3 error:NULL];
+        [fm3 copyItemAtPath:args0[1] toPath:b3 error:NULL];
+        [self application:NSApp openFile:a3];
+        [self application:NSApp openFile:b3];
+        [self flushOpenedFiles];
+        report(_files.count == 2, @"Two files opened at once become one batch");
+        report(!_listPane.hidden, @"and the batch list comes with them");
+        report(_canvas.pointCount == 4, @"the first image is loaded and detected");
+        [fm3 removeItemAtPath:d3 error:NULL];
+    }
+
     // new task
     [self doNew:nil];
     report(![_canvas hasImage] && _canvas.pointCount == 0, @"New task clears the image and all points");
@@ -1870,16 +1892,41 @@ static const int kRatioCount = 11;
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender { return YES; }
 
+// Finder sends one of these per file, so selecting five images and choosing "Open" used to load
+// them one after another — the last one won and the other four were never a batch. Collect for a
+// moment, then open everything that arrived as one selection.
+- (void)queueOpenedFile:(NSString*)filename {
+    if (!_openQueue) _openQueue = [NSMutableArray new];
+    [_openQueue addObject:filename];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushOpenedFiles)
+                                               object:nil];
+    [self performSelector:@selector(flushOpenedFiles) withObject:nil afterDelay:0.12];
+}
+
+- (void)flushOpenedFiles {
+    if (_openQueue.count == 0) return;
+    NSArray* batch = _openQueue;
+    _openQueue = [NSMutableArray new];
+    // One plain image keeps the old feel: straight into the canvas, no list of one.
+    BOOL isDir = NO;
+    if (batch.count == 1 &&
+        !([NSFileManager.defaultManager fileExistsAtPath:batch[0] isDirectory:&isDir] && isDir)) {
+        [self loadPath:batch[0]];
+        return;
+    }
+    [self openInputs:batch];
+}
+
 - (BOOL)application:(NSApplication*)sender openFile:(NSString*)filename {
     // A folder is a batch, not an image: opening it as one used to end in "cannot read this file"
     // and an alert, even though the batch behind it loaded fine.
-    BOOL isDir = NO;
-    if ([NSFileManager.defaultManager fileExistsAtPath:filename isDirectory:&isDir] && isDir) {
-        [self openInputs:@[ filename ]];
-        return YES;
-    }
-    [self loadPath:filename];
+    [self queueOpenedFile:filename];
     return YES;
+}
+
+- (void)application:(NSApplication*)sender openFiles:(NSArray*)filenames {
+    for (NSString* path in filenames) [self queueOpenedFile:path];
+    [sender replyToOpenOrPrint:NSApplicationDelegateReplySuccess];
 }
 
 - (void)buildMenu {

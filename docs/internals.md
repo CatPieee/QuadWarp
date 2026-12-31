@@ -261,6 +261,16 @@ in `refreshPreview()` and `applyWarp()` alike, so the panel and the file take th
 - `qwRefine()` applies straighten first, then trim, and reports both (`skewDeg`, `cut[4]`) so the
   status line can say what happened. Straighten does nothing below 0.25°.
 
+## Opening a selection
+
+Finder calls `-application:openFile:` once per file, which used to mean five quick loads and only
+the last one visible. `queueOpenedFile:` appends the path and (re)schedules `flushOpenedFiles` for
+0.12 s later, cancelling the previous request with `cancelPreviousPerformRequestsWithTarget:`, so a
+selection that arrives over several run-loop turns still ends as a single call: one path that is a
+plain image goes straight to `loadPath:` as before, anything else — several files, or a folder —
+goes to `openInputs:` and becomes a batch. `-application:openFiles:` is implemented too, for the
+case AppKit prefers the array form.
+
 ## The page list
 
 `QwUi::savePdf()` no longer walks `_results` directly. It walks a page list, which is `_results`

@@ -501,4 +501,6 @@ left over from an earlier run would itself be read as "already done".
 
 **Done.** 1.12.0. Version bumped, `QuadWarp.app` and the dmg rebuilt, macOS green (`qw_test` all
 passed, 314 assertions in `qw_ui_test`), the 47-check window self-test passed, Wine on the Linux
-box green.
+box green. 1.12.1 then fixed what that work uncovered in CI: the macOS job had been red at Test
+since 1.10.0, so the failing assertions are now lifted into check annotations and the cause — a
+literal width asserted against an ImageIO TIFF — is gone. All three platforms are green again.

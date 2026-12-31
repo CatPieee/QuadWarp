@@ -365,6 +365,12 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
+Since 1.12.1 a `.tif` from Save As goes through `qwWriteTiffMulti` rather than `saveImageFile`, so the
+macOS build stops asking ImageIO for a TIFF it can lay out itself: same bytes as a page of a
+multi-page TIFF, same resolution pair, and no thumbnail IFD for a later reader to come back with.
+That was not a cosmetic change — the macOS CI job had been red at the Test step since 1.10.0 because
+ImageIO's TIFF, read back, sometimes answers with the thumbnail's width.
+
 ### Forgetting a row, without it coming back
 
 `qwProgressForget(src)` used to delete the row's line. That reads correct and is wrong: `qwProgressDone`

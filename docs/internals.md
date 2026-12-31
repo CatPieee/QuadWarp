@@ -365,6 +365,25 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
+## The job file
+
+`include/qw_job.h` + `src/qw_job.cpp`. A tab-separated text file, `job.txt`, in the same folder as
+the ledger — the folder is `QW_CONFIG_DIR` or the platform's config directory, never the user's photo
+folder. Lines: a version line `qwjob<TAB>1`, then `dir`, `sheet`, `quality`, one `page<TAB>path` per
+page in PDF order, and `gone<TAB>place<TAB>path` for each page taken out of the PDF. It is small
+enough to open in an editor and read, which is the whole point of a format this boring: a job that
+goes wrong can be repaired by hand.
+
+`QwUi::writeJob()` rebuilds it from `_results`, `_removed`, `_pdfSize` and `_quality` and is called
+after every change that could survive the process — a save, a save taken back or put back, a page
+moved, removed or restored, the sheet size, the quality preset. `continueJob(dir)` reads it back,
+drops the pages whose files are gone (counting them), clamps remembered places into range, restores
+the sheet and quality, and recomputes `_rowPage` so the ticks line up. `openList` calls it for any
+selection of more than one image, so a batch is never silently emptied by a restart.
+
+It is deleted, not rewritten empty, when there is nothing to say: a single image is a session rather
+than a job, and `newTask` clears the file so the next folder does not inherit a finished batch.
+
 ## Taking a save back
 
 `applyWarp` never overwrites: it walks `<name>_rectified`, `<name>_rectified2`, … until a name is

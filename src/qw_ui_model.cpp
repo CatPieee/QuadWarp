@@ -2,6 +2,7 @@
 #include "qw_ui_model.h"
 #include "qw_io.h"
 #include "qw_prefs.h"
+#include "qw_job.h"
 #include "qw_progress.h"
 #include "qw_i18n.h"
 #include "qw_theme.h"
@@ -356,7 +357,15 @@ void QwUi::revealRow(int i) {
 bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     if (paths.empty()) { err = T("No images in that selection"); return false; }
     _list = paths;
+    // A batch reopens the job it left: same pages, same order, and the ones that are still on
+    // disk. A single image, or a folder with no job, starts from nothing as before.
     _results.clear();
+    _removed.clear();
+    if (paths.size() > 1) {
+        const std::string dir = pathToUtf8(pathFromUtf8(paths[0]).parent_path());
+        std::string jobErr;
+        continueJob(dir, jobErr);   // nothing to continue is not an error here
+    }
     // Whatever was finished earlier comes back ticked: the record outlives the session.
     _listDone.assign(paths.size(), 0);
     _rowPage.assign(paths.size(), -1);   // a new batch starts with no pages
@@ -371,7 +380,10 @@ bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     _listSel = -1;
     _listScroll = 0;
     layout();
-    return selectIndex(firstOpen, err);
+    const bool ok = selectIndex(firstOpen, err);
+    if (ok && !_jobNote.empty()) setStatus(_jobNote.c_str());
+    _jobNote.clear();
+    return ok;
 }
 
 bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
@@ -507,6 +519,8 @@ void QwUi::newTask() {
     _lastSavedSrc.clear();
     _lastSavedRow = -1;
     _lastSavedPage = -1;
+    _removed.clear();
+    qwJobClear();               // a new task is a new job, not a continuation of this one
     setStatus(T("New task: Ctrl+O opens an image, Ctrl+V pastes from the clipboard"));
 }
 
@@ -567,6 +581,7 @@ void QwUi::setPdfSize(int size) {
     _pdfSize = std::min(std::max(size, 0), QW_PDF_SIZE_COUNT - 1);
     qwPrefSetInt("pdfsize", _pdfSize);
     qwPrefFlush();
+    writeJob();
     setStatus(_pdfSize == QW_PDF_FIT ? T("PDF page: the size of the scan")
                                      : std::string(T("PDF page: ")) + T(qwPdfSizeLabel(_pdfSize)));
 }
@@ -592,6 +607,7 @@ void QwUi::setQuality(int quality) {
     _quality = std::min(std::max(quality, 0), QW_QUAL_COUNT - 1);
     qwPrefSetInt("quality", _quality);
     qwPrefFlush();
+    writeJob();
     setStatus(std::string(T("Quality: ")) + T(qwQualityLabel(_quality)));
 }
 
@@ -890,6 +906,70 @@ bool QwUi::saveAs(const std::string& targetUtf8, std::string& err) {
     return true;
 }
 
+// The job file: the page list and what was taken out of it, so a job can be resumed tomorrow.
+void QwUi::writeJob() {
+    QwJob job;
+    job.sheet = _pdfSize;
+    job.quality = _quality;
+    const std::string src = !_list.empty() && _listSel >= 0 && _listSel < (int)_list.size()
+                                ? _list[(size_t)_listSel]
+                                : (_list.empty() ? _path : _list[0]);
+    if (!src.empty()) job.dir = pathToUtf8(pathFromUtf8(src).parent_path());
+    job.pages = _results;
+    job.removed = _removed;
+    // One page is a session, not a job; and a job with no pages is the same as none.
+    if (_list.size() > 1 && !job.pages.empty()) qwJobSave(job);
+    else qwJobClear();
+}
+
+bool QwUi::hasJobFor(const std::string& dirUtf8) const {
+    QwJob job;
+    if (!qwJobLoad(&job)) return false;
+    return dirUtf8.empty() || job.dir == dirUtf8;
+}
+
+bool QwUi::continueJob(const std::string& dirUtf8, std::string& err) {
+    QwJob job;
+    if (!qwJobLoad(&job)) { err = T("There is no job to continue"); return false; }
+    if (!dirUtf8.empty() && job.dir != dirUtf8) {
+        err = T("The job belongs to another folder");
+        return false;
+    }
+    namespace fs = std::filesystem;
+    std::vector<std::string> pages;
+    int dropped = 0;
+    for (const auto& p : job.pages) {
+        std::error_code ec;
+        if (fs::exists(pathFromUtf8(p), ec)) pages.push_back(p);
+        else dropped++;
+    }
+    if (pages.empty()) {
+        qwJobClear();
+        err = T("Nothing is left of the job you started");
+        return false;
+    }
+    _results = pages;
+    _removed.clear();
+    for (const auto& r : job.removed) {
+        std::error_code ec;
+        if (!fs::exists(pathFromUtf8(r.second), ec)) continue;   // dropped pages stay dropped
+        _removed.emplace_back(std::min(std::max(r.first, 0), (int)pages.size()), r.second);
+    }
+    if (job.sheet >= 0 && job.sheet < QW_PDF_SIZE_COUNT) _pdfSize = job.sheet;
+    if (job.quality >= 0 && job.quality < QW_QUAL_COUNT) _quality = job.quality;
+    recomputeRowPages();
+    _dirty = true;
+    char msg[256];
+    if (dropped > 0)
+        snprintf(msg, sizeof msg, T("Continued the job you left (%d pages, %d gone)"),
+                 (int)_results.size(), dropped);
+    else
+        snprintf(msg, sizeof msg, T("Continued the job you left (%d pages)"), (int)_results.size());
+    _jobNote = msg;          // openList says it again, after selecting a row has had its say
+    setStatus(msg);
+    return true;
+}
+
 // Taking a save back moves the result aside instead of deleting it: the file is still there, under
 // a name nothing else reads, so a wrong page costs one key and not a re-scan.
 bool QwUi::canUndoSave() const {
@@ -922,6 +1002,7 @@ bool QwUi::undoSave(std::string& err) {
     }
     if (_lastSavedRow >= 0 && _lastSavedRow < (int)_rowPage.size()) _rowPage[(size_t)_lastSavedRow] = -1;
     if (!_lastSavedSrc.empty()) qwProgressForget(_lastSavedSrc);
+    writeJob();
 
     setStatus(T("Took the last save back (same key puts it back)"));
     toast(T("Took the last save back"), false);
@@ -950,6 +1031,7 @@ bool QwUi::redoSave(std::string& err) {
         _lastSavedPage = at;
     }
     if (!_lastSavedSrc.empty()) qwProgressMark(_lastSavedSrc, _lastSaved);
+    writeJob();
 
     setStatus(T("The last save is back"));
     toast(T("The last save is back"), true);
@@ -1018,6 +1100,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     if (!_path.empty()) qwProgressMark(_path, p);   // survives a restart
     qwPrefSet("lastdir", pathToUtf8(target.parent_path()));
     qwPrefFlush();
+    writeJob();
 
     char msg[1024];
     if (refined.skewDeg != 0.0 || refined.cutL + refined.cutT + refined.cutR + refined.cutB > 0) {
@@ -1065,6 +1148,7 @@ bool QwUi::removePage(int i) {
         else if (page > i) page -= 1;         // and everything after it moved up
     }
     _dirty = true;
+    writeJob();
     char msg[256];
     snprintf(msg, sizeof msg, T("Removed from the PDF (%d pages left)"), (int)_results.size());
     setStatus(msg);
@@ -1085,6 +1169,7 @@ bool QwUi::movePage(int from, int to) {
         else if (to < from && page >= to && page < from) page += 1;
     }
     _dirty = true;
+    writeJob();
     char msg[256];
     snprintf(msg, sizeof msg, T("Moved to page %d of %d"), to + 1, n);
     setStatus(msg);
@@ -1128,6 +1213,7 @@ void QwUi::restorePages() {
     _removed.clear();
     recomputeRowPages();      // the rows that were out of the PDF are back in it
     _dirty = true;
+    writeJob();
     char msg[256];
     snprintf(msg, sizeof msg, T("All %d pages are back"), back);
     setStatus(msg);

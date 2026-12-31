@@ -19,7 +19,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 8 | Remember the corners of an image it has already seen | M | yes | **done, 1.8.0** |
 | 9 | Save As: pick the folder, the name and the format, once | S/M | model yes, the Windows dialog by compile | **done, 1.8.0** |
 | 10 | Undo a save: put the previous version of a file back | S | yes | **done, 1.8.1** |
-| 11 | A scan job that survives closing the app | M | yes | open |
+| 11 | A scan job that survives closing the app | M | yes | **done, 1.9.0** |
 
 ## Definition of done, for every item
 
@@ -278,7 +278,7 @@ Linux: Alt+R through `mapPageKey`. Assertions in `qw_ui_test`: 23 of them, both 
 count going down and back, the `.undone` file appearing and being replaced, and `newTask` clearing
 the history.
 
-## 11. A scan job that survives closing the app — open
+## 11. A scan job that survives closing the app — done (1.9.0)
 
 **Why.** The page list is this session's, so closing the window throws away the order of a 300-page
 book that took an hour to arrange — and the ledger only remembers "done", not "in this PDF, on page
@@ -296,6 +296,21 @@ dropped with one line in the status. `New task` clears it, like everything else.
 back, the order and the removed position survive; delete one result and the loaded job drops exactly
 that page and keeps the rest. macOS: closing and reopening the app on the same folder shows the same
 list.
+
+**Done.** Written as planned, with two decisions taken in the code: the job is adopted silently rather
+than offered through a dialog (a dialog in the middle of a batch costs more than a wrong list, which
+one key undoes), and it is adopted only for a selection of more than one image, because one image is
+a session and not a job. `job.txt` holds `qwjob<TAB>1`, `dir`, `sheet`, `quality`, `page<TAB>path` and
+`gone<TAB>place<TAB>path` — plain text, repairable by hand. `writeJob()` runs after every change that
+outlives the process (save, save taken back or put back, move, remove, restore, sheet, quality);
+`continueJob()` drops pages whose files are gone, counts them into the status line and clamps
+remembered places. 30 assertions in `qw_ui_test` cover the order surviving, the removal coming back to
+the same place, a deleted result dropping alone, another folder starting clean, and `newTask` deleting
+the file.
+
+One bug found by the tests: `openList` selects a row *after* adopting the job, and selecting a row
+writes its own status, so "Continued the job you left" was being overwritten a moment later — the
+note is now kept in `_jobNote` and said again once the row is picked.
 
 ## 5. OCR and searchable PDF — parked
 

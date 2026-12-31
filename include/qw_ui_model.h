@@ -172,6 +172,10 @@ public:
     bool redoSave(std::string& err);
     bool canUndoSave() const;
     bool canRedoSave() const;
+    // Pick up the job left in this folder last time: the same pages in the same order, the ones
+    // still on disk. False when there is no job for the folder, or nothing of it is left.
+    bool continueJob(const std::string& dirUtf8, std::string& err);
+    bool hasJobFor(const std::string& dirUtf8) const;
     // Pull a point, in image pixels, onto the nearest strong corner. Returns whether it
     // moved. `invert` flips the toggle for this one call (the Cmd/Ctrl override).
     bool snapPointToCorner(float& ix, float& iy, bool invert = false) const;
@@ -298,6 +302,8 @@ private:
     int _lastSavedRow = -1;
     int _lastSavedPage = -1;
     void recomputeRowPages();
+    void writeJob();                // the page list, next to the ledger
+    std::string _jobNote;           // "Continued the job you left", re-said once the row is picked
     bool renderOut(Img& out, QwRefineResult& refined, std::string& err);
     void rememberCrop();            // the corners this file was left with, into the ledger
     std::vector<std::pair<int, std::string>> _removed;   // pages taken out of the PDF, with their place

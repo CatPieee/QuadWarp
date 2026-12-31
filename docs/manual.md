@@ -331,6 +331,20 @@ and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that
 **Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a
 row first — the page being moved is the one that row produced, not the one at the top of the list.
 
+## The job picks up where you left it
+
+A batch is not over when the window is. Everything the page list holds — which pages are in the PDF,
+in what order, which ones you took out and where they came from, plus the sheet size and the quality
+preset — is written next to the ledger as `job.txt`. Open the same folder again (File ▸ Open folder,
+or whatever way you got the list last time) and the whole arrangement comes back, with the status
+line saying "Continued the job you left (23 pages)".
+
+Nothing is silent about it: if a result has been moved or deleted between sessions, that page is
+simply gone and the line says how many — "23 pages, 1 gone". If every page of the job has vanished,
+the folder opens empty rather than pretending. Jobs belong to their folder, so a different folder
+starts with a clean list. **New task** throws the job away on purpose: that is how you say the batch
+is finished.
+
 ## Taking a save back
 
 A page saved in haste is one key away from undone: **⌥⌘R** (macOS, Process ▸ **Take the last save

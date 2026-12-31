@@ -16,6 +16,7 @@
 
 #include "qw_core.h"
 #include "qw_io.h"
+#include "qw_job.h"
 #include "qw_i18n.h"
 #include "qw_prefs.h"
 #include "qw_snap.h"
@@ -901,6 +902,90 @@ static void saveAsPass(const char* sample) {
     for (const auto& p : {png, jpg, pdf}) fs::remove(fs::u8path(p), ec);
 }
 
+// The job that survives closing the app: order, removals and the settings come back tomorrow.
+static void jobPass(const char* sample) {
+    printf("\n-- continuing a job --\n");
+    freshLedger();
+    std::error_code ec;
+    const fs::path dir = fs::u8path(scratchPath("qw_job_dir"));
+    fs::create_directories(dir, ec);
+    const fs::path a = dir / "a.jpg", b = dir / "b.jpg", c = dir / "c.jpg";
+    for (const auto& f : {a, b, c}) {
+        fs::copy_file(fs::u8path(sample), f, fs::copy_options::overwrite_existing, ec);
+        check(!ec, "sample copied into the job folder");
+    }
+    const std::string sa = a.u8string(), sb = b.u8string(), sc = c.u8string();
+
+    std::string ra, rb, rc, e;
+    int pages = 0;
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.openList({sa, sb, sc}, e), "the job folder opens as a batch");
+        pages = ui.pageCount();
+        check(pages == 0, "a fresh folder starts with no pages");
+        check(ui.applyWarp(ra, e), "first page saved");
+        check(ui.applyWarp(rb, e), "second page saved");
+        check(ui.applyWarp(rc, e), "third page saved");
+        check(ui.pageCount() == 3, "three pages in the PDF");
+        check(ui.movePage(0, 2), "the first page goes to the end");
+        check(ui.removePage(0), "one page is taken out of the PDF");
+        check(ui.pageCount() == 2 && ui.removedPageCount() == 1, "the list is two pages plus one out");
+        std::error_code jec;
+        check(fs::exists(fs::u8path(qwJobPath()), jec), "the job is written next to the ledger");
+        check(ui.hasJobFor(dir.u8string()), "and it knows which folder it belongs to");
+    }
+
+    // Closing the app and opening the same folder again: same pages, same order, same removals.
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.openList({sa, sb, sc}, e), "the folder opens again");
+        check(ui.pageCount() == 2, "the job came back with its two pages");
+        check(ui.pageAt(0) && *ui.pageAt(0) == rc, "in the order it was left: the moved page first");
+        check(ui.pageAt(1) && *ui.pageAt(1) == ra, "then the one that stayed behind it");
+        check(ui.removedPageCount() == 1, "what was taken out is still on the bench");
+        check(std::string(ui.status()).find("Continued") != std::string::npos ||
+                  std::string(ui.status()).find("接着") != std::string::npos,
+              "and the status line says it continued");
+        ui.restorePages();
+        check(ui.pageCount() == 3, "putting it back gives the whole job again");
+        check(ui.pageAt(0) && *ui.pageAt(0) == rb, "the restored page lands where it came from");
+    }
+
+    // A result that is gone from disk drops out of the job; the rest of it stays.
+    fs::remove(fs::u8path(rc), ec);
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.openList({sa, sb, sc}, e), "the folder opens with one result deleted");
+        check(ui.pageCount() == 2, "only the page that vanished is gone");
+        check(ui.pageAt(0) && *ui.pageAt(0) == rb, "and the order of the rest holds");
+        check(ui.pageAt(1) && *ui.pageAt(1) == ra, "the last page is still last");
+    }
+
+    // A different folder has a different job.
+    {
+        const fs::path other = fs::u8path(scratchPath("qw_job_other"));
+        fs::create_directories(other, ec);
+        const fs::path d = other / "d.jpg", e2 = other / "e.jpg";
+        for (const auto& f : {d, e2}) fs::copy_file(fs::u8path(sample), f, fs::copy_options::overwrite_existing, ec);
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.openList({d.u8string(), e2.u8string()}, e), "another folder opens");
+        check(ui.pageCount() == 0, "and does not inherit pages from the first one");
+        check(!ui.hasJobFor(other.u8string()), "no job there yet");
+        ui.newTask();
+        std::error_code nec;
+        check(!fs::exists(fs::u8path(qwJobPath()), nec), "a new task clears the job file");
+        for (const auto& f : {d, e2}) fs::remove(f, ec);
+        fs::remove(other, ec);
+    }
+
+    for (const auto& p : {ra, rb, rc, sa, sb, sc}) fs::remove(fs::u8path(p), ec);
+    fs::remove(dir, ec);
+}
+
 // Taking a save back, and putting it back: one key both ways, and nothing is ever deleted.
 static void undoSavePass(const char* sample) {
     printf("\n-- taking a save back --\n");
@@ -997,6 +1082,7 @@ int main(int argc, char** argv) {
     cropPass(sample);
     saveAsPass(sample);
     undoSavePass(sample);
+    jobPass(sample);
     meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");

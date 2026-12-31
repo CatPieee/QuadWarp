@@ -36,6 +36,53 @@ QwUi* gUi = nullptr;
 HWND gWnd = nullptr;
 bool gFirstActivate = true;
 
+// ---------------- DPI ----------------
+//
+// The model lays everything out in 96-dpi logical pixels and never learns about screens. A
+// manifest-free DPI-aware process (see enableDpiAwareness below) gets its client area in
+// *physical* pixels, so this factor is the only bridge between the two: coordinates going in
+// (mouse, window size) are divided by it, coordinates going out (every QwCmd, font size) are
+// multiplied by it. Without the opt-in, Windows bitmap-stretches the whole window at 150% and
+// the corner handles and text go soft.
+
+float gScale = 1.0f;
+
+int qwPx(float v) { return (int)std::lround(v * gScale); }   // logical -> physical
+int qwLp(int v) { return (int)std::lround(v / gScale); }     // physical -> logical
+
+// GetDpiForWindow is missing before Windows 10 1607: look it up, and fall back to the device
+// context so the binary still starts (and still draws) on anything older.
+int dpiOf(HWND hwnd) {
+    typedef UINT(WINAPI * DpiForWindowFn)(HWND);
+    static DpiForWindowFn fn = nullptr;
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        if (HMODULE u = GetModuleHandleW(L"user32.dll"))
+            fn = (DpiForWindowFn)(void*)GetProcAddress(u, "GetDpiForWindow");
+    }
+    if (fn && hwnd) {
+        const UINT d = fn(hwnd);
+        if (d >= 96) return (int)d;
+    }
+    HDC dc = GetDC(nullptr);
+    const int d = dc ? (int)GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return d < 96 ? 96 : d;
+}
+
+// Per-monitor DPI awareness v2, then the Vista-era call, then nothing at all (still starts).
+void enableDpiAwareness() {
+    HMODULE u = GetModuleHandleW(L"user32.dll");
+    if (!u) return;
+    typedef BOOL(WINAPI * SetCtxFn)(HANDLE);
+    typedef BOOL(WINAPI * SetAwareFn)(void);
+    if (auto setCtx = (SetCtxFn)(void*)GetProcAddress(u, "SetProcessDpiAwarenessContext"))
+        if (setCtx((HANDLE)(LONG_PTR)-4)) return;   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    if (auto setAware = (SetAwareFn)(void*)GetProcAddress(u, "SetProcessDPIAware"))
+        setAware();
+}
+
 // Ctrl held: the model flips the magnet for this one point (the tooltip on the Snap
 // button says so). Polled rather than taken from wParam so button and drag agree.
 bool cmdDown() { return (GetKeyState(VK_CONTROL) & 0x8000) != 0; }
@@ -127,12 +174,12 @@ float measureText(void*, const char* s, float size) {
     std::wstring w = utf8ToWide(s);
     if (w.empty()) return 0;
     HDC dc = GetDC(gWnd);
-    HGDIOBJ old = SelectObject(dc, fontFor(size));
+    HGDIOBJ old = SelectObject(dc, fontFor(qwPx(size)));
     SIZE sz = {};
     GetTextExtentPoint32W(dc, w.c_str(), (int)w.size(), &sz);
     SelectObject(dc, old);
     ReleaseDC(gWnd, dc);
-    return (float)sz.cx;
+    return (float)sz.cx / gScale;   // the model lays out in logical pixels
 }
 
 // ---------------- image -> HBITMAP (cached, do not rebuild every frame) ----------------
@@ -250,7 +297,8 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
         COLORREF col = RGB((c.color >> 16) & 255, (c.color >> 8) & 255, c.color & 255);
         switch (c.kind) {
             case QW_RECT: {
-                RECT rc = {(LONG)c.x, (LONG)c.y, (LONG)(c.x + c.w), (LONG)(c.y + c.h)};
+                RECT rc = {(LONG)qwPx(c.x), (LONG)qwPx(c.y), (LONG)qwPx(c.x + c.w),
+                           (LONG)qwPx(c.y + c.h)};
                 if ((c.color >> 24) != 255) { fillAlpha(dc, rc, c.color); break; }
                 HBRUSH br = CreateSolidBrush(col);
                 FillRect(dc, &rc, br);
@@ -258,12 +306,12 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
                 break;
             }
             case QW_ROUND: {
-                const int d = (int)(c.r * 2.f);
-                HRGN rgn = CreateRoundRectRgn((int)c.x, (int)c.y, (int)(c.x + c.w) + 1,
-                                              (int)(c.y + c.h) + 1, d, d);
+                const int d = qwPx(c.r * 2.f);
+                HRGN rgn = CreateRoundRectRgn(qwPx(c.x), qwPx(c.y), qwPx(c.x + c.w) + 1,
+                                              qwPx(c.y + c.h) + 1, d, d);
                 const int saved = SaveDC(dc);
                 SelectClipRgn(dc, rgn);
-                RECT rc = {(LONG)c.x, (LONG)c.y, (LONG)(c.x + c.w), (LONG)(c.y + c.h)};
+                RECT rc = {(LONG)qwPx(c.x), (LONG)qwPx(c.y), (LONG)qwPx(c.x + c.w), (LONG)qwPx(c.y + c.h)};
                 if ((c.color >> 24) != 255) {
                     fillAlpha(dc, rc, c.color);
                 } else {
@@ -279,17 +327,17 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
                 HPEN pen = CreatePen(PS_SOLID, 1, col);
                 HGDIOBJ oldPen = SelectObject(dc, pen);
                 HGDIOBJ oldBr = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                Rectangle(dc, (int)c.x, (int)c.y, (int)(c.x + c.w + 1), (int)(c.y + c.h + 1));
+                Rectangle(dc, qwPx(c.x), qwPx(c.y), qwPx(c.x + c.w + 1), qwPx(c.y + c.h + 1));
                 SelectObject(dc, oldPen);
                 SelectObject(dc, oldBr);
                 DeleteObject(pen);
                 break;
             }
             case QW_LINE: {
-                HPEN pen = CreatePen(PS_SOLID, (int)std::max(1.f, c.r), col);
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, qwPx(c.r)), col);
                 HGDIOBJ oldPen = SelectObject(dc, pen);
-                MoveToEx(dc, (int)c.x, (int)c.y, nullptr);
-                LineTo(dc, (int)c.x2, (int)c.y2);
+                MoveToEx(dc, qwPx(c.x), qwPx(c.y), nullptr);
+                LineTo(dc, qwPx(c.x2), qwPx(c.y2));
                 SelectObject(dc, oldPen);
                 DeleteObject(pen);
                 break;
@@ -298,19 +346,17 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
                 HBRUSH br = CreateSolidBrush(col);
                 HGDIOBJ oldBr = SelectObject(dc, br);
                 HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-                Ellipse(dc, (int)(c.x - c.r), (int)(c.y - c.r), (int)(c.x + c.r),
-                        (int)(c.y + c.r));
+                Ellipse(dc, qwPx(c.x - c.r), qwPx(c.y - c.r), qwPx(c.x + c.r), qwPx(c.y + c.r));
                 SelectObject(dc, oldBr);
                 SelectObject(dc, oldPen);
                 DeleteObject(br);
                 break;
             }
             case QW_RING: {
-                HPEN pen = CreatePen(PS_SOLID, (int)std::max(1.f, c.x2), col);
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, qwPx(c.x2)), col);
                 HGDIOBJ oldPen = SelectObject(dc, pen);
                 HGDIOBJ oldBr = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                Ellipse(dc, (int)(c.x - c.r), (int)(c.y - c.r), (int)(c.x + c.r),
-                        (int)(c.y + c.r));
+                Ellipse(dc, qwPx(c.x - c.r), qwPx(c.y - c.r), qwPx(c.x + c.r), qwPx(c.y + c.r));
                 SelectObject(dc, oldPen);
                 SelectObject(dc, oldBr);
                 DeleteObject(pen);
@@ -323,7 +369,7 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
                 HGDIOBJ old = SelectObject(mem, bmp);
                 SetStretchBltMode(dc, HALFTONE);
                 SetBrushOrgEx(dc, 0, 0, nullptr);
-                StretchBlt(dc, (int)c.x, (int)c.y, (int)c.w, (int)c.h, mem, 0, 0,
+                StretchBlt(dc, qwPx(c.x), qwPx(c.y), qwPx(c.w), qwPx(c.h), mem, 0, 0,
                            (int)c.img->w, (int)c.img->h, SRCCOPY);
                 SetStretchBltMode(dc, COLORONCOLOR);
                 SelectObject(mem, old);
@@ -333,14 +379,16 @@ void render(HDC dc, const std::vector<QwCmd>& cmds) {
             case QW_TEXT: {
                 std::wstring w = utf8ToWide(c.text.c_str());
                 if (w.empty()) break;
-                HGDIOBJ old = SelectObject(dc, fontFor(c.size));
+                HGDIOBJ old = SelectObject(dc, fontFor(qwPx(c.size)));
                 SetTextColor(dc, col);
                 UINT fmt = DT_TOP | DT_SINGLELINE | DT_NOPREFIX;
                 if (c.align == 1) fmt |= DT_CENTER;
                 else if (c.align == 2) fmt |= DT_RIGHT;
-                float boxW = measureText(nullptr, c.text.c_str(), c.size) + 4;
-                float left = c.x - (c.align == 1 ? boxW / 2 : (c.align == 2 ? boxW : 0));
-                RECT rc = {(LONG)left, (LONG)c.y, (LONG)(left + boxW), (LONG)(c.y + c.size * 2)};
+                // measureText answers in logical pixels (the model's unit), this needs physical
+                float boxW = qwPx(measureText(nullptr, c.text.c_str(), c.size)) + qwPx(4.f);
+                float left = qwPx(c.x) - (c.align == 1 ? boxW / 2 : (c.align == 2 ? boxW : 0));
+                RECT rc = {(LONG)left, (LONG)qwPx(c.y), (LONG)(left + boxW),
+                           (LONG)qwPx(c.y + c.size * 2)};
                 DrawTextW(dc, w.c_str(), (int)w.size(), &rc, fmt);
                 SelectObject(dc, old);
                 break;
@@ -583,10 +631,31 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_EXITSIZEMOVE: {
             RECT r;
             if (GetClientRect(hwnd, &r)) {
-                qwPrefSetInt("win.w", (int)(r.right - r.left));
-                qwPrefSetInt("win.h", (int)(r.bottom - r.top));
+                // saved in logical pixels, so the window keeps its share of the screen when it is
+                // reopened on a display with a different DPI
+                qwPrefSetInt("win.w", qwLp((int)(r.right - r.left)));
+                qwPrefSetInt("win.h", qwLp((int)(r.bottom - r.top)));
                 qwPrefFlush();
             }
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            // Dragged to a screen with another scale: re-derive the factor, take the size Windows
+            // suggests, throw away the font cache (it was hinted for the old scale) and relayout.
+            const int d = HIWORD(wp);
+            gScale = (d >= 96 ? d : 96) / 96.f;
+            for (auto& e : gFonts) {
+                if (e.font) DeleteObject(e.font);
+                e.font = nullptr;
+                e.px = 0;
+            }
+            const RECT* sug = (const RECT*)lp;
+            SetWindowPos(hwnd, nullptr, sug->left, sug->top, sug->right - sug->left,
+                         sug->bottom - sug->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT r;
+            if (GetClientRect(hwnd, &r) && gUi)
+                gUi->resize(qwLp((int)(r.right - r.left)), qwLp((int)(r.bottom - r.top)));
+            requestRedraw();
             return 0;
         }
         case WM_SETTINGCHANGE:
@@ -599,14 +668,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_SIZE:
             if (gUi) {
-                gUi->resize(LOWORD(lp), HIWORD(lp));
+                gUi->resize(qwLp((int)LOWORD(lp)), qwLp((int)HIWORD(lp)));
                 requestRedraw();
             }
             return 0;
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mm = (MINMAXINFO*)lp;
-            mm->ptMinTrackSize.x = 900;
-            mm->ptMinTrackSize.y = 560;
+            mm->ptMinTrackSize.x = qwPx(900);
+            mm->ptMinTrackSize.y = qwPx(560);
             return 0;
         }
         case WM_ACTIVATE:
@@ -617,31 +686,35 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_LBUTTONDOWN:
-            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), false, cmdDown());
+            if (gUi)
+                gUi->mouseDown(qwLp(GET_X_LPARAM(lp)), qwLp(GET_Y_LPARAM(lp)), false, cmdDown());
             requestRedraw();
             return 0;
         case WM_RBUTTONDOWN:
-            if (gUi) gUi->mouseDown((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), true, cmdDown());
+            if (gUi)
+                gUi->mouseDown(qwLp(GET_X_LPARAM(lp)), qwLp(GET_Y_LPARAM(lp)), true, cmdDown());
             requestRedraw();
             return 0;
         case WM_LBUTTONUP:
         case WM_RBUTTONUP:
-            if (gUi) gUi->mouseUp((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+            if (gUi) gUi->mouseUp(qwLp(GET_X_LPARAM(lp)), qwLp(GET_Y_LPARAM(lp)));
             requestRedraw();
             return 0;
         case WM_MOUSEMOVE:
             if (gUi) {
                 SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-                gUi->mouseMove((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+                gUi->mouseMove(qwLp(GET_X_LPARAM(lp)), qwLp(GET_Y_LPARAM(lp)));
                 if (wp & MK_LBUTTON || wp & MK_RBUTTON)
-                    gUi->mouseDrag((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), cmdDown());
+                    gUi->mouseDrag(qwLp(GET_X_LPARAM(lp)), qwLp(GET_Y_LPARAM(lp)),
+                                   cmdDown());
                 requestRedraw();
             }
             return 0;
         case WM_MOUSEWHEEL: {
             POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ScreenToClient(hwnd, &pt);
-            if (gUi) gUi->wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / 120.f, (float)pt.x, (float)pt.y);
+            if (gUi)
+                gUi->wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / 120.f, qwLp(pt.x), qwLp(pt.y));
             requestRedraw();
             return 0;
         }
@@ -695,6 +768,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_CREATE:
+            gScale = dpiOf(hwnd) / 96.f;
             DragAcceptFiles(hwnd, TRUE);
             SetTimer(hwnd, 1, 25, nullptr);
             return 0;
@@ -737,6 +811,10 @@ static bool showInfoArgWin() {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    // Before anything is created: without this Windows stretches the window at 150% and every
+    // pixel this program draws (text, 1-px frames, the corner handles) comes out soft.
+    enableDpiAwareness();
+    gScale = dpiOf(nullptr) / 96.f;
     if (showInfoArgWin()) return 0;
     QwUi ui;
     gUi = &ui;
@@ -753,10 +831,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     wc.hIcon = LoadIconW(inst, L"APPICON");
     RegisterClassExW(&wc);
 
-    // The window comes back the size it was left, within sane limits
-    RECT rc = {0, 0, qwPrefGetInt("win.w", 1240), qwPrefGetInt("win.h", 840)};
-    rc.right = std::max<LONG>(rc.right, 900);
-    rc.bottom = std::max<LONG>(rc.bottom, 600);
+    // The window comes back the size it was left, within sane limits. The remembered size is
+    // logical, so a 1240-wide window stays 1240 logical pixels wide on a 150% display.
+    const LONG logicalW = std::max<LONG>(qwPrefGetInt("win.w", 1240), 900);
+    const LONG logicalH = std::max<LONG>(qwPrefGetInt("win.h", 840), 560);
+    RECT rc = {0, 0, qwPx((float)logicalW), qwPx((float)logicalH)};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     // Remembered settings first, then the command line overrides them, then the
     // system language fills in when the user never picked one
@@ -786,7 +865,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (!gWnd) return 1;
 
     GetClientRect(gWnd, &rc);
-    ui.resize(rc.right, rc.bottom);
+    ui.resize(qwLp((int)rc.right), qwLp((int)rc.bottom));
     qwSetSystemDark(systemPrefersDark());
     applyTitleBarTheme(gWnd);
     ShowWindow(gWnd, SW_SHOW);

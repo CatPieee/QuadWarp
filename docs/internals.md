@@ -141,6 +141,29 @@ everywhere. The selected handle gets an extra accent `QW_RING` (a halo) because 
 colour is the same for every handle; that is the only thing that says which point a drag is
 about to move.
 
+## Windows DPI
+
+`src/ui_win32.cpp`. The shared model lays out in 96-dpi logical pixels and knows nothing about
+screens; the Win32 front end is the only place that meets the real one.
+
+- `enableDpiAwareness()` runs before the first window: `SetProcessDpiAwarenessContext` with
+  `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`, then `SetProcessDPIAware` (Vista), then nothing.
+  Both are looked up with `GetProcAddress`, so the binary still starts on a Windows that has
+  neither. Without the opt-in Windows bitmap-stretches the window at 150% and every 1-px frame and
+  font comes out soft — which is what the old builds did.
+- `gScale` = dpi / 96, set in `WM_CREATE` from `GetDpiForWindow` (device-context fallback) and
+  recomputed in `WM_DPICHANGED`, which also takes the rectangle Windows suggests, drops the font
+  cache (it was hinted for the old scale) and relayouts.
+- Two helpers are the whole bridge: `qwPx(v)` for anything going to GDI (every `QwCmd` coordinate
+  and thickness, every font size), `qwLp(v)` for anything coming from the window (mouse, wheel,
+  `WM_SIZE`, the remembered window size). `measureText()` measures at the physical size and
+  divides the answer back, because the model uses it for layout in logical pixels.
+- The window size in the settings file is stored logical, so the window keeps its share of the
+  screen when it is reopened on a display with another scale.
+
+What this cannot prove from a Mac: whether the result looks right at 150%. The compile is covered
+by CI's `windows-latest` job; the eye check needs one corner dragged on a scaled Windows screen.
+
 ## Cleanup
 
 `include/qw_enhance.h`, `src/qw_enhance.cpp`. Four modes, no dependencies:

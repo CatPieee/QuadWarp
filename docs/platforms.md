@@ -18,7 +18,7 @@ The algorithm (`src/qw_core.cpp`) is plain C++17 with no system dependencies, an
 | Drag a file onto the window | yes | yes | no (use the CLI argument or `Ctrl+O`) |
 | Settings file | `~/Library/Application Support/QuadWarp/settings.conf` | `%APPDATA%\QuadWarp\settings.conf` | `$XDG_CONFIG_HOME/quadwarp/settings.conf` |
 | Paste an image from the clipboard | yes | yes | no (X11 image clipboard not implemented) |
-| High DPI | native | scaled by Windows (may look soft) | follows the X scaling |
+| High DPI | native | per-monitor DPI aware (since 1.7.5) | follows the X scaling |
 | Magnifier, draggable | yes | yes | yes |
 | Undo (`Cmd/Ctrl+Z`) | yes | yes | yes |
 | Arrow-key nudge | yes | yes | yes |

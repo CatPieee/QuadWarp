@@ -12,7 +12,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 1 | Quality presets in the UI | S | yes | **done, 1.7.1** |
 | 2 | Page reorder and delete before the PDF | M | yes | **done, 1.7.2** |
 | 3 | Edge-midpoint control points | L | yes | **done, 1.7.4** |
-| 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | open |
+| 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | **done, 1.7.5** |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
 
 ## Definition of done, for every item
@@ -105,7 +105,7 @@ grid lines (sample a gradient image and check the second derivative).
 **Risk.** This is where sharpness dies if the mesh interpolates in the wrong space. Keep the
 existing supersample/downscale path and only change where the source coordinate comes from.
 
-## 4. Windows DPI awareness — open, cannot be verified here
+## 4. Windows DPI awareness — done (1.7.5), cannot be verified here
 
 **Why.** `src/ui_win32.cpp` never calls `SetProcessDpiAwarenessContext`, so at 150% Windows
 bitmap-stretches the window: text and corner handles go soft, and the canvas stops being 1:1 with
@@ -185,3 +185,21 @@ existing content stream, and a font decision taken separately from the recogniti
   construction. The cost is that a big pull reads as a crease rather than a smooth bow — that is
   the interpolation being honest about what eight points can say. Screenshots come from
   `QW_SHOT_BEND="edge,dx,dy"`, a capture-only hook like the existing `QW_SHOT_HOVER`.
+
+- **4. Windows DPI awareness** (1.7.5) — `enableDpiAwareness()` before the first window opts into
+  per-monitor v2 through `GetProcAddress`, falls back to `SetProcessDPIAware`, and then to nothing,
+  so an old Windows still starts. One factor (`gScale`, dpi/96) bridges the model's logical pixels
+  and the screen: `qwPx()` on the way out (every command, every thickness, every font size),
+  `qwLp()` on the way in (mouse, wheel, `WM_SIZE`, the remembered window size), and `measureText()`
+  measures at the physical size and divides back because the model lays out with the answer.
+  `WM_DPICHANGED` re-derives the factor, drops the font cache, takes Windows' suggested rectangle
+  and relayouts. The remembered window size is now stored logical, so a 1240-wide window stays
+  1240 logical wide on a 150% display.
+
+  Honest limit: nothing here could be run. The compile is the CI `windows-latest` job; whether it
+  *looks* right at 150% needs one drag on a scaled Windows screen, and if the corners drift from
+  the pointer by half a point the fix is in `qwLp()`, not in the model. Worth recording from
+  reading the code: `measureText()` is used twice for two different units — the model's layout
+  (logical) and the text box in `render()` (physical) — which is the only place the two units meet
+  in the same function, and the reason the divide is inside `measureText()` rather than at its call
+  sites.

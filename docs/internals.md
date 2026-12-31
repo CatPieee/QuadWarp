@@ -180,6 +180,12 @@ by CI's `windows-latest` job; the eye check needs one corner dragged on a scaled
   light sharpen. 235 rather than 255 keeps the highlights off the clip.
 - `qwSharpen()` is an unsharp mask against a 3×3 box blur: `p + a(p − blur)`.
 
+One platform detail: stb's JPEG writer has no one-component mode, so on Windows and Linux a gray
+page is written as a three-component JPEG whose three channels hold the same value (a real
+grayscale JPEG on macOS, through ImageIO). Same picture, same small file, different channel count
+in the header — which is why the assertion in `qw_ui_test` asks "is every pixel gray", not "is
+there one channel".
+
 Both call sites matter and must stay in step: `QwUi::refreshPreview()` (the panel) and
 `QwUi::applyWarp()` (the file). macOS has its own pair in `qw_ui.mm` — `-refreshPreview` and
 `-doWarp:` — because it does not use the shared model.

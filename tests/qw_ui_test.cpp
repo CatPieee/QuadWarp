@@ -443,7 +443,23 @@ static void exportPass(const char* sample) {
     check(warped, "the warp still runs with cleanup on");
     if (warped) {
         Img out = loadImageFile(path.c_str());
-        check(out.ok() && out.c == 1, "grayscale cleanup writes a one-channel file");
+        // stb's JPEG writer has no one-component path (it always emits YCbCr with three), so a
+        // gray page comes back as 3 channels holding the same value everywhere; ImageIO writes a
+        // real 1-channel JPEG. Both are "the page is gray", which is what the mode promises.
+        bool gray = out.ok() && out.c == 1;
+        if (out.ok() && out.c >= 3) {
+            int worst = 0;
+            for (int y = 0; y < out.h && worst <= 3; ++y) {
+                const unsigned char* r = out.row(y);
+                for (int x = 0; x < out.w; ++x) {
+                    const int p0 = r[x * out.c], p1 = r[x * out.c + 1], p2 = r[x * out.c + 2];
+                    worst = std::max(worst, std::max(std::abs(p0 - p1), std::abs(p0 - p2)));
+                    if (worst > 3) break;
+                }
+            }
+            gray = worst <= 3;   // JPEG is lossy: the channels differ by a hair, not by colour
+        }
+        check(gray, "grayscale cleanup writes a gray page");
         std::error_code ec;
         fs::remove(fs::u8path(path), ec);
     }

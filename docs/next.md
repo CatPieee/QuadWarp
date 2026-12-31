@@ -9,8 +9,8 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 
 | # | Item | Size | Verify here? | Status |
 | --- | --- | --- | --- | --- |
-| 1 | Quality presets in the UI | S | yes | open |
-| 2 | Page reorder and delete before the PDF | M | yes | open |
+| 1 | Quality presets in the UI | S | yes | **done, 1.7.1** |
+| 2 | Page reorder and delete before the PDF | M | yes | **next** |
 | 3 | Edge-midpoint control points | L | yes | open |
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | open |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
@@ -29,7 +29,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 5. Version bumped if the item lands alone, commit message a sentence of plain English, `main`
    pushed, working tree clean.
 
-## 1. Quality presets in the UI — open
+## 1. Quality presets in the UI — done (1.7.1)
 
 **Why.** The save path already takes a quality (`saveImageFile(img, path, 95, dpi)`) and the
 status line already reports the resulting size, but the number 95 is buried in the code. "Will
@@ -136,4 +136,13 @@ existing content stream, and a font decision taken separately from the recogniti
 
 ## Done
 
-Nothing yet.
+- **1. Quality presets in the UI** (1.7.1) — `QwQuality` in `include/qw_io.h` (High 92 / Balanced
+  82 / Small 70), pref `quality` in the model, letter `q` on all three platforms, **Process ▸
+  Quality** on macOS, and the preset named in the status line when the file written was JPEG.
+  Assertions: the mapping and the out-of-range fallback, three encodes that must shrink in order,
+  the model's cycle and label, and two real saves where Small must be smaller than High. 11 new
+  assertions in `qw_test`, 5 in `qw_ui_test`.
+
+  What the plan did not anticipate: the macOS result sheet is its own window class and could not
+  reach the main window's accessor, so the pref is read through one file-scope helper
+  (`qwQualityPref()`) that both use.

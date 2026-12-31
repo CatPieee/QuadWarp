@@ -38,6 +38,7 @@ bash scripts/build.sh
 | `include/qw_ui_model.h`, `src/qw_ui_model.cpp` | Platform-independent UI logic: layout, hit-testing, adding/dragging/removing points, zoom and pan, debounced preview, output size and ratio, default export naming, built-in file browser. Front ends only execute draw commands and forward events |
 | `include/qw_snap.h` | `QwSnapFight`: the "the pointer is fighting the magnet, let go" timer. Header-only and platform-free so the three front ends and the tests share one definition |
 | `include/qw_enhance.h`, `src/qw_enhance.cpp` | Document cleanup: grayscale + unsharp mask, Sauvola black & white with a paper-level floor, shadow removal by dividing by a blurred copy |
+| `include/qw_io.h` (presets) | `QwQuality`: High / Balanced / Small as JPEG 92 / 82 / 70, header-only so the model, the writers and the tests share one mapping |
 | `include/qw_refine.h`, `src/qw_refine.cpp` | Geometry cleanup after the warp: skew estimate by ink projection, bilinear rotation, margin trim |
 | `include/qw_pdf.h`, `src/qw_pdf.cpp` | Multi-page PDF writer: one JPEG per page as `DCTDecode`, sheet = the scan's own size, A4 or Letter, with an info dictionary |
 | `include/qw_i18n.h`, `src/qw_i18n.cpp` | English/Chinese string table and language detection |
@@ -159,6 +160,21 @@ about to move.
 Both call sites matter and must stay in step: `QwUi::refreshPreview()` (the panel) and
 `QwUi::applyWarp()` (the file). macOS has its own pair in `qw_ui.mm` — `-refreshPreview` and
 `-doWarp:` — because it does not use the shared model.
+
+## Saving quality
+
+`QwQuality` lives in `include/qw_io.h` as three values and two `inline` functions
+(`qwQualityJpeg`, `qwQualityLabel`) — no new translation unit, because the mapping is three
+numbers and the writers must not disagree about them.
+
+`QwUi::_quality` reads the `quality` pref (default `QW_QUAL_HIGH`) and feeds
+`saveImageFile(..., qwQualityJpeg(_quality), _dpi)`. `cycleQuality()` is bound to the letter `q`
+in the model's key map, which all three front ends already forward; macOS also has
+**Process ▸ Quality** with a tick, and there the result sheet reads the same pref straight from
+`NSUserDefaults` because it is a separate window class.
+
+Only JPEG responds, so the status line only mentions the preset when the file it just wrote was
+JPEG: `Saved … · 1.2 MB · Balanced`.
 
 ## Refine
 

@@ -487,6 +487,29 @@ int main(int argc, char** argv) {
         check(wPt > hPt && std::fabs(wPt - 841.89) < 0.1, "a landscape scan gets a landscape sheet");
     }
 
+    // Saving presets: the numbers behind the three names, and the bytes they actually produce.
+    {
+        check(qwQualityJpeg(QW_QUAL_HIGH) == 92, "High is 92");
+        check(qwQualityJpeg(QW_QUAL_BALANCED) == 82, "Balanced is 82");
+        check(qwQualityJpeg(QW_QUAL_SMALL) == 70, "Small is 70");
+        check(qwQualityJpeg(-5) == 92 && qwQualityJpeg(99) == 92, "a preset out of range reads as High");
+        check(std::string(qwQualityLabel(QW_QUAL_SMALL)) == "Small", "the label is the word the UI shows");
+
+        // A noisy page is the case where the preset has something to do; a flat one is not.
+        Img noise(600, 400, 3);
+        unsigned int seed = 12345;
+        for (size_t i = 0; i < noise.px.size(); ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            noise.px[i] = (unsigned char)(120 + ((seed >> 16) & 63));
+        }
+        std::vector<unsigned char> small, balanced, high;
+        check(encodeImageToMemory(noise, "jpg", qwQualityJpeg(QW_QUAL_SMALL), small), "Small encodes");
+        check(encodeImageToMemory(noise, "jpg", qwQualityJpeg(QW_QUAL_BALANCED), balanced), "Balanced encodes");
+        check(encodeImageToMemory(noise, "jpg", qwQualityJpeg(QW_QUAL_HIGH), high), "High encodes");
+        check(small.size() < balanced.size(), "Small is smaller than Balanced");
+        check(balanced.size() < high.size(), "Balanced is smaller than High");
+    }
+
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
     return fails ? 1 : 0;
 }

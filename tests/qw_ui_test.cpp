@@ -448,6 +448,30 @@ static void exportPass(const char* sample) {
         fs::remove(fs::u8path(path), ec);
     }
 
+    // Saving presets: the button cycles, the label follows, and a smaller preset is a smaller file.
+    check(ui.quality() == QW_QUAL_HIGH, "the saving preset starts at High");
+    check(std::string(ui.qualityLabel()).find(T(qwQualityLabel(QW_QUAL_HIGH))) != std::string::npos,
+          "and its label names the preset");
+    ui.cycleQuality();
+    check(ui.quality() == QW_QUAL_SMALL, "one press wraps round to Small");
+    ui.setQuality(QW_QUAL_HIGH);
+
+    std::string bigPath, tinyPath, eq;
+    const bool okBig = ui.applyWarp(bigPath, eq);
+    ui.setQuality(QW_QUAL_SMALL);
+    const bool okTiny = ui.applyWarp(tinyPath, eq);
+    if (okBig && okTiny) {
+        std::error_code ec1, ec2;
+        const auto big = fs::file_size(fs::u8path(bigPath), ec1);
+        const auto tiny = fs::file_size(fs::u8path(tinyPath), ec2);
+        check(!ec1 && !ec2 && tiny < big, "Small writes a smaller file than High");
+        check(std::string(ui.status()).find(T(qwQualityLabel(QW_QUAL_SMALL))) != std::string::npos,
+              "and the status line says which preset wrote it");
+        fs::remove(fs::u8path(bigPath), ec1);
+        fs::remove(fs::u8path(tinyPath), ec2);
+    }
+    ui.setQuality(QW_QUAL_HIGH);
+
     // Refine: the button cycles, the label follows, and the file it writes is the trimmed page.
     check(ui.refine() == QW_REFINE_OFF, "refine starts off");
     ui.cycleRefine();

@@ -67,6 +67,13 @@ const Entry kTable[] = {
     {"PDF page: the size of the scan", "PDF 页面：与扫描件同尺寸"},
     {"PDF page: ", "PDF 页面："},
     {"Saved %s (%d pages, %d dpi, %s)", "已保存 %s（%d 页，%d dpi，%s）"},
+    // ---- saving preset ----
+    {"Quality", "质量"},
+    {"Quality: %s", "质量：%s"},
+    {"Quality: ", "质量："},
+    {"High", "高"},
+    {"Balanced", "均衡"},
+    {"Small", "小"},
     {"Clear", "清空"},
     {"Fit", "适应"},
     {"Cancel", "取消"},

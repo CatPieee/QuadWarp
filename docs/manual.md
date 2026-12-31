@@ -135,6 +135,16 @@ GIF, WebP, HEIC, PSD, TGA — WebP writing needs macOS 14). Windows and Linux us
 stb decoders: PNG, JPEG, BMP, TGA, GIF, PSD, PNM, HDR in; PNG, JPEG, BMP, TGA out. Requesting
 a format that cannot be written falls back to PNG.
 
+## Saving quality
+
+JPEG is the only lossy format here, so it is the only one with a choice to make: **High**
+(92), **Balanced** (82) or **Small** (70). On macOS it is under **Process ▸ Quality**, and the
+letter `q` steps to the next one on all three platforms — the same key style as `r`, `f`, `n`.
+
+It is a saved setting, not a per-save dialog, and it shows up twice: in the status line when you
+change it, and after a save next to the file size (`Saved … · 1.2 MB · Balanced`). PNG, TIFF and
+BMP ignore the preset entirely — there is nothing to squeeze — so the line does not mention it.
+
 ## Detection
 
 When an image is opened or pasted (**Auto-detect on load** is on by default), the app
@@ -278,7 +288,8 @@ restarts on macOS, Windows and Linux alike.
 
 ## Settings and command line
 
-Theme, language, output ratio, last folder and the magnifier spot are kept in a single
+Theme, language, output ratio, saving quality, the PDF sheet, last folder and the magnifier
+spot are kept in a single
 `key=value` file: `~/Library/Application Support/QuadWarp/settings.conf` on macOS,
 `%APPDATA%\QuadWarp\settings.conf` on Windows, `$XDG_CONFIG_HOME/quadwarp/settings.conf` on
 Linux. Next to it, `progress.txt` holds the batch ledger (one `source<TAB>result` per line).

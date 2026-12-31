@@ -15,6 +15,7 @@
 #include <vector>
 #include "qw_core.h"
 #include "qw_snap.h"
+#include "qw_io.h"   // QwQuality: the saving presets
 
 // ---- draw commands ----
 enum QwDrawKind {
@@ -45,7 +46,7 @@ enum QwKey {
     QW_KEY_NONE = 0,
     QW_KEY_ENTER, QW_KEY_ESC, QW_KEY_BACKSPACE, QW_KEY_DELETE,
     QW_KEY_R, QW_KEY_F, QW_KEY_N, QW_KEY_O, QW_KEY_V, QW_KEY_I,
-    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z
+    QW_KEY_LEFT, QW_KEY_RIGHT, QW_KEY_UP, QW_KEY_DOWN, QW_KEY_Z, QW_KEY_Q
 };
 
 // ---- requests the back end has to serve ----
@@ -130,6 +131,11 @@ public:
     int enhance() const { return _enh; }
     void cycleEnhance();
     const char* enhanceLabel() const;   // "Enhance: Original" ... on the toolbar button
+    // Saving preset: how hard JPEG is squeezed (92 / 82 / 70). Lossless formats ignore it.
+    void setQuality(int quality);
+    int quality() const { return _quality; }
+    void cycleQuality();
+    const char* qualityLabel() const;   // "Quality: Balanced"
     // Resolution written into files and used for PDF page size: 150 / 200 / 300 / 400 / 600.
     void setDpi(int dpi);
     int dpi() const { return _dpi; }
@@ -252,6 +258,7 @@ private:
     int _refine = 0;          // QwRefine mode: straighten and trim before the cleanup
     int _pdfSize = 1;         // QwPdfSize for the export: A4 by default
     int _dpi = 300;           // scan resolution written into files and used for PDF pages
+    int _quality = QW_QUAL_HIGH;   // saving preset, only JPEG responds
     QwSnapFight _snapFight;  // gives up on the magnet when the pointer keeps fighting it
     int _snapMark = -1;      // the corner the magnet just landed on, for the brackets
     double _snapMarkAt = 0;  // when that happened; the brackets fade out on their own

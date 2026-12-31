@@ -63,6 +63,7 @@ QwUi::QwUi() {
     _enh = std::min(std::max(qwPrefGetInt("enh", 0), 0), QW_ENH_COUNT - 1);
     _refine = std::min(std::max(qwPrefGetInt("refine", 0), 0), QW_REFINE_COUNT - 1);
     _pdfSize = std::min(std::max(qwPrefGetInt("pdfsize", QW_PDF_A4), 0), QW_PDF_SIZE_COUNT - 1);
+    _quality = std::min(std::max(qwPrefGetInt("quality", QW_QUAL_HIGH), 0), QW_QUAL_COUNT - 1);
     const int dpi = qwPrefGetInt("dpi", 300);
     _dpi = (dpi == 150 || dpi == 200 || dpi == 300 || dpi == 400 || dpi == 600) ? dpi : 300;
 }
@@ -459,6 +460,21 @@ const char* QwUi::enhanceLabel() const {
     return buf;
 }
 
+void QwUi::setQuality(int quality) {
+    _quality = std::min(std::max(quality, 0), QW_QUAL_COUNT - 1);
+    qwPrefSetInt("quality", _quality);
+    qwPrefFlush();
+    setStatus(std::string(T("Quality: ")) + T(qwQualityLabel(_quality)));
+}
+
+void QwUi::cycleQuality() { setQuality((_quality + 1) % QW_QUAL_COUNT); }
+
+const char* QwUi::qualityLabel() const {
+    static char buf[96];
+    snprintf(buf, sizeof buf, T("Quality: %s"), T(qwQualityLabel(_quality)));
+    return buf;
+}
+
 void QwUi::setDpi(int dpi) {
     if (dpi != 150 && dpi != 200 && dpi != 300 && dpi != 400 && dpi != 600) dpi = 300;
     _dpi = dpi;
@@ -674,7 +690,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
     }
 
     std::string p = pathToUtf8(target);
-    if (!saveImageFile(out, p.c_str(), 95, _dpi)) {
+    if (!saveImageFile(out, p.c_str(), qwQualityJpeg(_quality), _dpi)) {
         err = std::string(T("Cannot write file: ")) + p;
         return false;
     }
@@ -686,7 +702,7 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
 
     char msg[1024];
     if (refined.skewDeg != 0.0 || refined.cutL + refined.cutT + refined.cutR + refined.cutB > 0) {
-        char how[96];
+        char how[192];
         if (refined.skewDeg != 0.0 && refined.cutL + refined.cutR + refined.cutT + refined.cutB > 0)
             snprintf(how, sizeof how, T(", straightened %.1f°, %s"), refined.skewDeg, T("trimmed"));
         else if (refined.skewDeg != 0.0)
@@ -696,6 +712,12 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
         snprintf(msg, sizeof msg, T("Saved %s (%d × %d%s)"), p.c_str(), out.w, out.h, how);
     } else {
         snprintf(msg, sizeof msg, T("Saved %s (%d × %d)"), p.c_str(), out.w, out.h);
+    }
+    // Only JPEG has a quality to be honest about; a PNG tells you it does not care.
+    if (qwFormatFromPath(p.c_str()) == QW_FMT_JPEG) {
+        char withQ[1200];
+        snprintf(withQ, sizeof withQ, "%s · %s", msg, T(qwQualityLabel(_quality)));
+        snprintf(msg, sizeof msg, "%s", withQ);
     }
     std::error_code sz;
     const long long bytes = (long long)fs::file_size(pathFromUtf8(p), sz);
@@ -1428,6 +1450,7 @@ void QwUi::key(int code, bool shift) {
         case QW_KEY_V: _req = QW_REQ_PASTE; break;
         case QW_KEY_I: detect(); break;
         case QW_KEY_Z: undo(); break;
+        case QW_KEY_Q: cycleQuality(); break;
         case QW_KEY_LEFT:  nudgePoint(-1, 0, shift ? 10 : 1); break;
         case QW_KEY_RIGHT: nudgePoint(+1, 0, shift ? 10 : 1); break;
         case QW_KEY_UP:    nudgePoint(0, -1, shift ? 10 : 1); break;

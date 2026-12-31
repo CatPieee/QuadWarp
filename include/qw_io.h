@@ -57,6 +57,33 @@ Img loadImageThumb(const char* path, int maxSide);
 // `dpi` writes the resolution into the file (PNG pHYs, JPEG/JFIF density) so a print comes
 // out at the size a scan of that resolution should be; 0 leaves the file without one.
 bool saveImageFile(const Img& img, const char* path, int quality = 95, int dpi = 0);
+
+// The three saving presets, as a name rather than a number. JPEG is the only lossy format the
+// writers produce, so a preset is a JPEG quality and nothing else: Small 70, Balanced 82,
+// High 92. PNG, TIFF and BMP ignore it, which is why the status line only mentions it for JPEG.
+enum QwQuality {
+    QW_QUAL_SMALL = 0,
+    QW_QUAL_BALANCED,
+    QW_QUAL_HIGH,
+    QW_QUAL_COUNT
+};
+
+inline int qwQualityJpeg(int quality) {
+    switch (quality) {
+        case QW_QUAL_SMALL: return 70;
+        case QW_QUAL_BALANCED: return 82;
+        default: return 92;
+    }
+}
+
+// English label; the UI passes it through T() to translate ("Small", "Balanced", "High").
+inline const char* qwQualityLabel(int quality) {
+    switch (quality) {
+        case QW_QUAL_SMALL: return "Small";
+        case QW_QUAL_BALANCED: return "Balanced";
+        default: return "High";
+    }
+}
 // Encode into memory instead of a file, format from `ext` ("jpg", "png"). A PDF page wants
 // JPEG bytes it can embed as they are, and nothing here should go through a temp file.
 bool encodeImageToMemory(const Img& img, const char* ext, int quality,

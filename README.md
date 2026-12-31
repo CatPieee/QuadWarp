@@ -55,6 +55,7 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - **Cleanup for the finished scan**: one button cycles Original → Grayscale → Black & white → Shadow off; the panel shows the cleaned page, and the file that gets written is the same page
 - **One PDF, many pages**: everything a session produced, in list order, as one file with real page geometry; the page itself can be the size of the scan, A4 or Letter, at a real margin
 - **Refine, on the same button**: Off → Straighten (measures the leftover tilt, up to ±6°, and turns the page level) → Straighten + trim (then cuts the desk edge off and leaves a hair of paper); a page already square is left alone
+- **Saving quality in words**: High / Balanced / Small (JPEG 92 / 82 / 70) as a saved setting, `q` steps through it, and the status line names it next to the file size
 - Files carry their resolution (300 dpi), so a print comes out the size of the paper you scanned
 - Copy the result straight to the clipboard, or let it save next to the source
 - Remembers theme, language, output ratio, last folder and the magnifier spot between launches

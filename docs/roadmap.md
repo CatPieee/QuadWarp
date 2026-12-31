@@ -28,6 +28,7 @@ magnifier). The list splits into four groups:
 | 1.5.2 | Magnetic corners with a Cmd/Ctrl override, a magnet that lets go when fought, brackets as feedback |
 | 1.6.0 | Cleanup (Original / Grayscale / Black & white / Shadow off) on preview *and* file, multi-page PDF, 300 dpi written into PNG and JPEG |
 | 1.7.0 | Refine (straighten ±6°, trim the margin) on preview *and* file, PDF on A4 / Letter with an 18 pt margin or the scan's own size, PDF info dictionary (Title / Producer / CreationDate), file size in the status line after a save |
+| 1.7.1 | Saving preset in words (High / Balanced / Small, JPEG 92 / 82 / 70) as a saved setting, `q` steps it on all three platforms, **Process ▸ Quality** on macOS, and the status line names the preset it wrote with |
 
 ## This pass (1.7.0, shipped)
 
@@ -52,10 +53,9 @@ do not, they need no new dependency, and they are cheap to test:
 Split out into `docs/next.md`, one item at a time, with the files to touch, the assertions to add
 and what "done" means for each:
 
-1. Quality presets in the UI — the save path already takes a quality, only the control is missing.
-2. Page reorder and delete before the PDF — a page list, editable, that the PDF is written from.
-3. Edge-midpoint control points — a page with a folded corner is not a quadrilateral.
-4. Windows DPI awareness — needs a 150% Windows screen to verify on, which this one is not.
-5. OCR and searchable PDF — parked, with the reasons written down in `docs/next.md`.
+1. Page reorder and delete before the PDF — a page list, editable, that the PDF is written from.
+2. Edge-midpoint control points — a page with a folded corner is not a quadrilateral.
+3. Windows DPI awareness — needs a 150% Windows screen to verify on, which this one is not.
+4. OCR and searchable PDF — parked, with the reasons written down in `docs/next.md`.
 
 This list is the short version; `docs/next.md` is the one that gets edited as items are picked up.

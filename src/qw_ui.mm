@@ -148,6 +148,7 @@ static NSTextField* mkNumberField(id target) {
 @property(nonatomic, copy) void (^onOpenFiles)(NSArray<NSString*>*);
 @property(nonatomic, copy) void (^onReturn)(void);
 @property(nonatomic, copy) void (^onZoom)(void);       // the zoom changed; the status bar shows it
+@property(nonatomic, copy) void (^onQuality)(void);    // "q" asks for the next saving preset
 @property(nonatomic) BOOL suppressNextClick;
 - (void)setImage:(const Img&)img;
 - (void)clearImage;
@@ -548,6 +549,11 @@ static NSTextField* mkNumberField(id target) {
         }
         return;
     }
+    if ([chars isEqualToString:@"q"] && !(e.modifierFlags & (NSEventModifierFlagCommand |
+                                                            NSEventModifierFlagControl))) {
+        if (self.onQuality) self.onQuality();
+        return;
+    }
     if (code == 51 || code == 117) {          // Delete / forward delete
         if (_sel >= 0 && _sel < (NSInteger)_pts.count) {
             [self pushUndo];
@@ -896,6 +902,12 @@ static const CGFloat kLoupeMargin = 14;
 
 // ---------------------------------------------------------------- result window
 
+// How hard JPEG is squeezed. PNG ignores it, so the status line only says which preset is on.
+static int qwQualityPref(void) {
+    const int v = (int)[NSUserDefaults.standardUserDefaults integerForKey:@"Quality"];
+    return (v >= 0 && v < QW_QUAL_COUNT) ? v : QW_QUAL_HIGH;
+}
+
 @interface QWResultSheet : NSObject <NSWindowDelegate>
 - (instancetype)initWithImg:(const Img&)rgb
                        base:(NSString*)base
@@ -1129,7 +1141,7 @@ static const CGFloat kLoupeMargin = 14;
                          [NSString stringWithUTF8String:qwFormatExt(_format)]];
     }
     // 300 dpi: a squared-up page is meant to be printed, and without it the viewer guesses.
-    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, 95, 300);
+    BOOL ok = saveImageFile(_rgb, url.fileSystemRepresentation, qwQualityJpeg(qwQualityPref()), 300);
     if (!ok) {
         NSAlert* a = [NSAlert new];
         a.messageText = TL("Save failed");
@@ -1211,6 +1223,9 @@ static const CGFloat kLoupeMargin = 14;
 - (int)refineMode;
 - (void)applyRefine;
 - (int)pdfSize;
+- (int)quality;
+- (void)cycleQuality:(id)sender;
+- (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
 - (void)menuRefine:(NSMenuItem*)item;
 - (void)rememberPage:(NSString*)path;
@@ -1761,6 +1776,19 @@ static const int kRatioCount = 11;
         pi.state = ([self pdfSize] == i) ? NSControlStateValueOn : NSControlStateValueOff;
     }
     pdfItem.submenu = pdfMenu;
+
+    NSMenuItem* qualItem = [NSMenuItem new];
+    [procMenu addItem:qualItem];
+    NSMenu* qualMenu = [[NSMenu alloc] initWithTitle:TL("Quality")];
+    for (int i = 0; i < QW_QUAL_COUNT; ++i) {
+        NSMenuItem* qi = [qualMenu addItemWithTitle:TL(qwQualityLabel(i))
+                                             action:@selector(menuQuality:)
+                                      keyEquivalent:@""];
+        qi.target = self;
+        qi.tag = i;
+        qi.state = ([self quality] == i) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    qualItem.submenu = qualMenu;
     procItem.submenu = procMenu;
 
     NSApp.mainMenu = mainMenu;
@@ -1866,6 +1894,7 @@ static const int kRatioCount = 11;
     _canvas.onOpenFiles = ^(NSArray<NSString*>* p) { [weakSelf openInputs:p]; };
     _canvas.onReturn = ^{ [weakSelf doWarp:nil]; };
     _canvas.onZoom = ^{ [weakSelf refreshChip]; };
+    _canvas.onQuality = ^{ [weakSelf cycleQuality:nil]; };
 
     // batch list on the left (hidden while there is only one image)
     _files = [NSMutableArray array];
@@ -2087,6 +2116,21 @@ static BOOL systemPrefersDark(void) {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     const int v = (int)[d integerForKey:@"PdfSize"];
     return (v >= 0 && v < QW_PDF_SIZE_COUNT) ? v : QW_PDF_A4;
+}
+
+- (int)quality { return qwQualityPref(); }
+
+- (void)cycleQuality:(id)sender {
+    const int next = ([self quality] + 1) % QW_QUAL_COUNT;
+    [NSUserDefaults.standardUserDefaults setInteger:next forKey:@"Quality"];
+    [self retitle];
+    [self setStatus:[NSString stringWithFormat:@"%@%@", TL("Quality: "), TL(qwQualityLabel(next))]];
+}
+
+- (void)menuQuality:(NSMenuItem*)item {
+    [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:@"Quality"];
+    [self retitle];
+    [self setStatus:[NSString stringWithFormat:@"%@%@", TL("Quality: "), TL(qwQualityLabel(item.tag))]];
 }
 
 - (void)menuPdfSize:(NSMenuItem*)item {

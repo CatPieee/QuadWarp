@@ -164,6 +164,20 @@ screens; the Win32 front end is the only place that meets the real one.
 What this cannot prove from a Mac: whether the result looks right at 150%. The compile is covered
 by CI's `windows-latest` job; the eye check needs one corner dragged on a scaled Windows screen.
 
+`src/ui_win32.cpp` also has to state `_WIN32_WINNT 0x0A00` before `<windows.h>`, or the MinGW
+headers hide `WM_DPICHANGED` and the whole case fails to compile — MSVC's SDK defaults hide that
+mismatch, which is why it only surfaced when the front end itself was cross-compiled:
+
+```bash
+cmake -S . -B build-win-gui -DCMAKE_SYSTEM_NAME=Windows \
+  -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+  -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" \
+  -DQUADWARP_BUILD_TESTS=OFF -DQUADWARP_BUILD_GUI=ON && make -C build-win-gui -j8
+```
+
+That is now part of how a change to the Windows front end is checked from the Linux box: the two
+test binaries under Wine for behaviour, `QuadWarp.exe` for the parts that only the window touches.
+
 ## Cleanup
 
 `include/qw_enhance.h`, `src/qw_enhance.cpp`. Four modes, no dependencies:

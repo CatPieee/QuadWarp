@@ -10,6 +10,11 @@
 #ifndef _UNICODE
 #define _UNICODE
 #endif
+// WM_DPICHANGED and the per-monitor calls need Windows 10 in the headers; without this the
+// MinGW headers hide them and the DPI case does not compile.
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -487,7 +492,7 @@ void saveAsDialog() {
     std::vector<wchar_t> big(4096, 0);
     wchar_t* buf = big.data();
     const std::string want = gUi->suggestedName(".png");
-    const std::wstring defaultName = utf8ToWide(want);
+    const std::wstring defaultName = utf8ToWide(want.c_str());
     wcsncpy(buf, defaultName.c_str(), big.size() - 1);
 
     OPENFILENAMEW ofn = {};
@@ -513,7 +518,7 @@ void saveAsDialog() {
     if (!GetSaveFileNameW(&ofn)) return;
     std::string err;
     if (!gUi->saveAs(wideToUtf8(buf), err) && !err.empty())
-        MessageBoxW(gWnd, utf8ToWide(err).c_str(), utf8ToWide(T("Save failed")).c_str(),
+        MessageBoxW(gWnd, utf8ToWide(err.c_str()).c_str(), utf8ToWide(T("Save failed")).c_str(),
                     MB_ICONWARNING);
     requestRedraw();
 }

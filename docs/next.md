@@ -162,6 +162,10 @@ since 2026-12-30. The run and job conclusions are readable without a token
 -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" -DQUADWARP_BUILD_TESTS=ON
 -DQUADWARP_BUILD_GUI=OFF` and `wine64-stable build-win/qw_ui_test.exe examples/before.jpg`. The
 `-static` matters: otherwise the exe wants `libwinpthread-1.dll` and Wine exits 53 with no output.
+For a change that touches the window itself, build the front end too (`-DQUADWARP_BUILD_GUI=ON`,
+`-DQUADWARP_BUILD_TESTS=OFF`, same flags): that is the only way the Gui code gets compiled on this
+box, and 1.8.0 proved it is worth doing — it found a missing `_WIN32_WINNT` that hid
+`WM_DPICHANGED`, and two `std::string` arguments passed where the helpers want `const char*`.
 
 ## 8. Remember the corners — done (1.8.0)
 

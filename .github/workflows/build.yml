@@ -44,8 +44,23 @@ jobs:
           }
           exit $code
 
+      # ctest's own output is only in the job log, which needs admin rights to fetch; a red
+      # macOS run with no readable reason costs a debugging cycle every time. Lifting the
+      # failing assertion lines into annotations makes the reason visible from the API.
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        shell: bash
+        run: |
+          set +e
+          out=$(ctest --test-dir build -C Release --output-on-failure 2>&1)
+          code=$?
+          echo "$out"
+          if [ $code -ne 0 ]; then
+            echo "$out" | grep -E '^FAIL |Failed |tests failed|Unable to' | head -12 |
+              while IFS= read -r line; do
+                echo "::error::${line//$'\r'/}"
+              done
+          fi
+          exit $code
 
       # Synthetic pictures with a known answer: corners must land within 8 px
       - name: Detection benchmark (Linux)

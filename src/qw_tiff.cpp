@@ -5,6 +5,10 @@
 #include <cstring>
 #include <filesystem>
 
+#ifdef _WIN32
+#include <windows.h>   // MultiByteToWideChar, for a path with Chinese characters in it
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {

@@ -20,6 +20,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 9 | Save As: pick the folder, the name and the format, once | S/M | model yes, the Windows dialog by compile | **done, 1.8.0** |
 | 10 | Undo a save: put the previous version of a file back | S | yes | **done, 1.8.1** |
 | 11 | A scan job that survives closing the app | M | yes | **done, 1.9.0** |
+| 12 | Folders listed in the order they were scanned | S | yes | **done, 1.9.1** |
 
 ## Definition of done, for every item
 
@@ -277,6 +278,29 @@ generation, replaced by the next save. macOS: Process ▸ Take the last save bac
 Linux: Alt+R through `mapPageKey`. Assertions in `qw_ui_test`: 23 of them, both directions, the page
 count going down and back, the `.undone` file appearing and being replaced, and `newTask` clearing
 the history.
+
+## 12. Folders listed in the order they were scanned — done (1.9.1)
+
+**Why.** A folder was sorted with `std::sort` on the full path, which is ASCII order: `scan 1,
+scan 10, scan 11, scan 2`. For a 300-page book that is not a nuisance, it is a wrong PDF that has to
+be reordered by hand every single time — and the page order of the job is the order the folder was
+listed in, so the mistake travelled into the file.
+
+**Shape.** One comparator, `qwNaturalLess(a, b)`: walk both names, compare digit runs as numbers
+(leading zeros ignored, more digits first), everything else case-insensitively, and names that run
+out first come first. Used in `qwCollectImages` (what drag-and-drop and the CLI expand folders with)
+and in `QwUi::openFolder`, so all three platforms and the batch list agree.
+
+**Verify.** `qw_test`, "folder order": twelve assertions — 2 before 10 both ways, `007` = `7`,
+case ignored, numbers at the end and in the middle, no number at all sorts first, a copy next to its
+original still has exactly one order — plus a real folder of `p1 p10 p2 p20 p3` that must come back
+`p1 p2 p3 p10 p20`.
+
+**Done.** Written as above. The tie-break that returned `a < b` for names that compared equal broke
+the "007 is 7" case (it fell through to ASCII and put `007.jpg` first); the comparator now returns
+false there, which is what an equivalence class means for `std::sort`. Both places that list a
+folder sort with the comparator, and the manual says the order out loud so nobody re-arranges by
+hand out of habit.
 
 ## 11. A scan job that survives closing the app — done (1.9.0)
 

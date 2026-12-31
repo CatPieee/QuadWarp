@@ -400,7 +400,7 @@ bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
         found.push_back(name);
     }
     if (found.empty()) { err = T("That folder has no images"); return false; }
-    std::sort(found.begin(), found.end());
+    std::sort(found.begin(), found.end(), qwNaturalLess);
     return openList(found, err);
 }
 

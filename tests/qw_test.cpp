@@ -692,6 +692,50 @@ int main(int argc, char** argv) {
             fs::remove(fs::u8path(p), ec);
     }
 
+
+    // -- name order the way a person reads a folder: scan 2 before scan 10 --
+    {
+        printf("\n-- folder order --\n");
+        check(qwNaturalLess("scan 2.jpg", "scan 10.jpg"), "2 comes before 10");
+        check(!qwNaturalLess("scan 10.jpg", "scan 2.jpg"), "and not the other way round");
+        check(qwNaturalLess("007.jpg", "8.jpg"), "leading zeros do not change the number");
+        check(!qwNaturalLess("7.jpg", "007.jpg") && !qwNaturalLess("007.jpg", "7.jpg"),
+              "7 and 007 are the same number, so neither is less");
+        check(qwNaturalLess("Scan 3.JPG", "scan 4.jpg"), "case does not decide the order");
+        check(qwNaturalLess("page9.jpg", "page10.jpg"), "a number at the end still counts as a number");
+        check(qwNaturalLess("a1b10.jpg", "a1b9.jpg") == false, "the run after the second number too");
+        check(qwNaturalLess("a1b9.jpg", "a1b10.jpg"), "a1b9 before a1b10");
+        check(qwNaturalLess("page.jpg", "page2.jpg"), "a name with no number sorts first");
+        check(qwNaturalLess("scan 1.jpg", "scan 1 (2).jpg") != qwNaturalLess("scan 1 (2).jpg", "scan 1.jpg"),
+              "a copy next to its original still has one order, not both");
+
+        // and the folder listing uses it
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path dir = fs::temp_directory_path(ec) / "qw_order_dir";
+        fs::create_directories(dir, ec);
+        const std::vector<std::string> names = {"p1.jpg", "p10.jpg", "p2.jpg", "p20.jpg", "p3.jpg"};
+        for (const auto& n : names) {
+            std::ofstream f(dir / n, std::ios::binary);
+            f << "x";
+        }
+        std::vector<std::string> found;
+        std::vector<std::string> inputs{dir.u8string()};
+        check(qwCollectImages(inputs, found) && found.size() == 5, "the folder lists five images");
+        if (found.size() == 5) {
+            const std::string want = "p1.jpg,p2.jpg,p3.jpg,p10.jpg,p20.jpg";
+            std::string got;
+            for (size_t i = 0; i < found.size(); i++) {
+                if (i) got += ",";
+                got += fs::u8path(found[i]).filename().u8string();
+            }
+            if (got != want) printf("     order was %s\n", got.c_str());
+            check(got == want, "and in the order the scanner produced them");
+        }
+        for (const auto& n : names) fs::remove(dir / n, ec);
+        fs::remove(dir, ec);
+    }
+
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
     return fails ? 1 : 0;
 }

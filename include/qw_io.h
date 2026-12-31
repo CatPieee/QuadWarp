@@ -31,6 +31,11 @@ enum QwFormat {
 // their images (one level, name order), duplicates are dropped, input order is kept.
 bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out);
 
+// Name order the way a person reads it: "scan 2" before "scan 10", digits compared as numbers,
+// everything else case-insensitively. Used everywhere a folder is listed, so the page order of a
+// scan job follows the order on the scanner, not the order of ASCII.
+bool qwNaturalLess(const std::string& a, const std::string& b);
+
 // Does this file name look like something QuadWarp wrote ("page_rectified.png",
 // "page_校正2.jpg")? Folder scans skip those so a finished batch never lists its own
 // results as work left to do.

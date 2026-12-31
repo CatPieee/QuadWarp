@@ -278,6 +278,11 @@ After changing the algorithm, run the regression test (see
 Open several images at once, or a whole folder. The list appears on the left; each row is one
 file, the current one is highlighted, and saved ones get a tick.
 
+- A folder is listed the way it was scanned, not the way a computer sorts text: `scan 2` comes
+  before `scan 10`, `007` and `7` are the same number, and upper or lower case does not decide.
+  That ordering is the page order of the PDF, so a folder of 300 scans arrives numbered 1 to 300
+  without any arranging.
+
 - Finishing a page shows the result with three ways out: **Save & next** (Return) writes
   `<name>_rectified.<ext>` next to the source and loads the next unfinished image, **Copy & next**
   (Cmd+C) puts the result on the clipboard and moves on, and **Save as…** (Cmd+S) picks a folder.

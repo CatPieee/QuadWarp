@@ -101,6 +101,37 @@ bool qwLooksLikeOutput(const char* path) {
     return false;
 }
 
+bool qwNaturalLess(const std::string& a, const std::string& b) {
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        const unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[j];
+        const bool da = ca >= '0' && ca <= '9', db = cb >= '0' && cb <= '9';
+        if (da && db) {
+            // The whole run, without its leading zeros: 007 and 7 are the same number.
+            size_t ea = i, eb = j;
+            while (ea < a.size() && a[ea] >= '0' && a[ea] <= '9') ea++;
+            while (eb < b.size() && b[eb] >= '0' && b[eb] <= '9') eb++;
+            size_t sa = i, sb = j;
+            while (sa + 1 < ea && a[sa] == '0') sa++;
+            while (sb + 1 < eb && b[sb] == '0') sb++;
+            const size_t la = ea - sa, lb = eb - sb;
+            if (la != lb) return la < lb;                    // more digits: a bigger number
+            const int cmp = a.compare(sa, la, b, sb, lb);
+            if (cmp != 0) return cmp < 0;
+            i = ea;
+            j = eb;
+            continue;
+        }
+        const unsigned char la = (unsigned char)std::tolower(ca);
+        const unsigned char lb = (unsigned char)std::tolower(cb);
+        if (la != lb) return la < lb;
+        i++;
+        j++;
+    }
+    if ((a.size() - i) != (b.size() - j)) return (a.size() - i) < (b.size() - j);
+    return false;                    // the same name as far as a person is concerned
+}
+
 bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::string>& out) {
     namespace fs = std::filesystem;
     std::vector<std::string> result;
@@ -118,7 +149,7 @@ bool qwCollectImages(const std::vector<std::string>& inputs, std::vector<std::st
                 if (qwLooksLikeOutput(name.c_str())) continue;   // our own results
                 found.push_back(name);
             }
-            std::sort(found.begin(), found.end());
+            std::sort(found.begin(), found.end(), qwNaturalLess);
             result.insert(result.end(), found.begin(), found.end());
         } else if (qwFormatFromPath(in.c_str()) != QW_FMT_UNKNOWN) {
             result.push_back(in);

@@ -139,6 +139,16 @@ public:
     // Resolution written into files and used for PDF page size: 150 / 200 / 300 / 400 / 600.
     void setDpi(int dpi);
     int dpi() const { return _dpi; }
+    // The pages the PDF is built from, in order: everything this run wrote, minus what the
+    // user dropped, in whatever order they left it. Removing a page never touches the file.
+    int pageCount() const { return (int)_results.size(); }
+    const std::string* pageAt(int i) const {
+        return (i >= 0 && i < (int)_results.size()) ? &_results[(size_t)i] : nullptr;
+    }
+    bool removePage(int i);            // out of the PDF, the file stays where it is
+    bool movePage(int from, int to);   // to = where it should end up, not an offset
+    int removedPageCount() const { return (int)_removed.size(); }
+    void restorePages();               // put back everything removed, in its old places
     // One PDF of everything this run produced, in list order: the finished pages of the
     // batch followed (or replaced) by the result of the current image.
     bool savePdf(std::string& savedPath, std::string& err);
@@ -245,6 +255,7 @@ private:
     std::vector<std::string> _list;   // batch: files to work through, in list order
     std::vector<char> _listDone;
     std::vector<std::string> _results;   // files this session wrote, in the order it wrote them
+    std::vector<std::pair<int, std::string>> _removed;   // pages taken out of the PDF, with their place
     struct Thumb { Img img; int state = 0; };   // 0 not tried, 1 ready, 2 unreadable
     std::vector<Thumb> _thumbs;
     int _hoverRow = -1;

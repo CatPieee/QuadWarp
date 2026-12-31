@@ -734,6 +734,54 @@ bool QwUi::applyWarp(std::string& savedPath, std::string& err) {
 
 // ---------------------------------------------------------------- PDF
 
+bool QwUi::removePage(int i) {
+    if (i < 0 || i >= (int)_results.size()) return false;
+    _removed.push_back({i, _results[(size_t)i]});
+    _results.erase(_results.begin() + i);
+    // The places of the pages still waiting to come back have shifted by one.
+    for (auto& r : _removed)
+        if (r.first > i) r.first -= 1;
+    _dirty = true;
+    char msg[256];
+    snprintf(msg, sizeof msg, T("Removed from the PDF (%d pages left)"), (int)_results.size());
+    setStatus(msg);
+    return true;
+}
+
+bool QwUi::movePage(int from, int to) {
+    const int n = (int)_results.size();
+    if (from < 0 || from >= n) return false;
+    to = std::min(std::max(to, 0), n - 1);
+    if (to == from) return false;
+    const std::string path = _results[(size_t)from];
+    _results.erase(_results.begin() + from);
+    _results.insert(_results.begin() + to, path);
+    _dirty = true;
+    char msg[256];
+    snprintf(msg, sizeof msg, T("Moved to page %d of %d"), to + 1, n);
+    setStatus(msg);
+    return true;
+}
+
+void QwUi::restorePages() {
+    if (_removed.empty()) return;
+    // Ascending by place, so each insert lands where it was taken from.
+    std::sort(_removed.begin(), _removed.end(),
+              [](const std::pair<int, std::string>& a, const std::pair<int, std::string>& b) {
+                  return a.first < b.first;
+              });
+    for (const auto& r : _removed) {
+        const int at = std::min(std::max(r.first, 0), (int)_results.size());
+        _results.insert(_results.begin() + at, r.second);
+    }
+    const int back = (int)_removed.size();
+    _removed.clear();
+    _dirty = true;
+    char msg[256];
+    snprintf(msg, sizeof msg, T("All %d pages are back"), back);
+    setStatus(msg);
+}
+
 bool QwUi::savePdf(std::string& savedPath, std::string& err) {
     std::vector<QwPdfPage> pages;
 

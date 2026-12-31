@@ -505,6 +505,74 @@ static void exportPass(const char* sample) {
     ui.setEnhance(QW_ENH_OFF);
 }
 
+
+// The pages of the PDF are a list the user can edit: drop the page that went wrong, move one
+// where it belongs, put back what was dropped. The files on disk are never touched.
+static void pagePass(const char* sample) {
+    printf("\n-- pages before the PDF --\n");
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.loadFile(sample, err), "sample loads");
+    ui.setEnhance(QW_ENH_OFF);
+    ui.setRefine(QW_REFINE_OFF);
+
+    std::string path, e;
+    for (int i = 0; i < 3; ++i) check(ui.applyWarp(path, e), "a page is written");
+    check(ui.pageCount() == 3, "three pages are in the list");
+    check(ui.removedPageCount() == 0, "and nothing has been taken out");
+
+    // what the list says is what the PDF gets
+    auto pdfPages = [](const std::string& file) {
+        std::string all;
+        if (FILE* f = fopen(file.c_str(), "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
+            fclose(f);
+        }
+        const size_t at = all.find("/Count ");
+        if (at == std::string::npos) return -1;
+        return atoi(all.c_str() + at + 7);
+    };
+
+    std::string pdf, e2;
+    check(ui.savePdf(pdf, e2), "a three-page PDF is written");
+    check(pdfPages(pdf) == 3, "and it really holds three pages");
+    { std::error_code ec; fs::remove(fs::u8path(pdf), ec); }
+
+    const std::string first = *ui.pageAt(0);
+    const std::string second = *ui.pageAt(1);
+    const std::string third = *ui.pageAt(2);
+
+    check(ui.removePage(1), "the second page is dropped from the PDF");
+    check(ui.pageCount() == 2 && *ui.pageAt(1) == third, "the third page moves up into its place");
+    check(ui.removedPageCount() == 1, "and it is remembered as removed");
+    check(fs::exists(fs::u8path(second)), "the file it came from is still on disk");
+    check(ui.savePdf(pdf, e2) && pdfPages(pdf) == 2, "the next PDF has two pages");
+    { std::error_code ec; fs::remove(fs::u8path(pdf), ec); }
+
+    ui.restorePages();
+    check(ui.pageCount() == 3, "putting them back restores the count");
+    check(*ui.pageAt(0) == first && *ui.pageAt(1) == second && *ui.pageAt(2) == third,
+          "and the order it was taken from");
+
+    check(ui.movePage(2, 0), "the last page is moved to the front");
+    check(*ui.pageAt(0) == third && *ui.pageAt(1) == first && *ui.pageAt(2) == second,
+          "everything else shifts down");
+    check(ui.savePdf(pdf, e2) && pdfPages(pdf) == 3, "three pages again, in the new order");
+    { std::error_code ec; fs::remove(fs::u8path(pdf), ec); }
+
+    check(!ui.movePage(0, 0), "moving a page onto itself is not a change");
+    check(!ui.removePage(9), "and removing a page that is not there fails quietly");
+    check(!ui.removePage(-1), "on either side of the list");
+
+    for (const auto& p : {first, second, third}) {
+        std::error_code ec;
+        fs::remove(fs::u8path(p), ec);
+    }
+}
+
 int main(int argc, char** argv) {
     // keep the test off the real settings file
     {
@@ -543,6 +611,7 @@ int main(int argc, char** argv) {
     magnetPass();
     chromePass(sample);
     exportPass(sample);
+    pagePass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");
     undoPass(argv[1]);

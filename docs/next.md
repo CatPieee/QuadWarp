@@ -10,7 +10,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | # | Item | Size | Verify here? | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Quality presets in the UI | S | yes | **done, 1.7.1** |
-| 2 | Page reorder and delete before the PDF | M | yes | **next** |
+| 2 | Page reorder and delete before the PDF | M | yes | **done, 1.7.2** |
 | 3 | Edge-midpoint control points | L | yes | open |
 | 4 | Windows DPI awareness | S/M | no (needs a 150% Windows screen) | open |
 | 5 | OCR and searchable PDF | XL | — | parked, see the note |
@@ -54,7 +54,7 @@ the size (`Saved … (1.2 MB, balanced)`).
 the preset must survive a model reload; JPEG quality 0 or 100 out of range must clamp rather than
 produce a broken file.
 
-## 2. Page reorder and delete before the PDF — open
+## 2. Page reorder and delete before the PDF — done (1.7.2)
 
 **Why.** The PDF is written in the order the files happened to be saved, and a page saved by
 mistake cannot be taken out. Every scanner app lets you fix both before exporting. With thirty
@@ -146,3 +146,21 @@ existing content stream, and a font decision taken separately from the recogniti
   What the plan did not anticipate: the macOS result sheet is its own window class and could not
   reach the main window's accessor, so the pref is read through one file-scope helper
   (`qwQualityPref()`) that both use.
+
+- **2. Page reorder and delete before the PDF** (1.7.2) — the PDF now reads a *page list* instead
+  of `_results` directly: `pageCount() / pageAt / removePage / movePage / removedPageCount /
+  restorePages()` in the model, with `_removed` holding each deleted page's original position so a
+  restore puts it back where it was. macOS gets **Process ▸ Pages** — move up `⌥⌘↑`, move down
+  `⌥⌘↓`, remove from the PDF `⌥⌘⌫`, put removed pages back `⌥⌘Z` — driven by the selected row, and
+  a row that is not in this session's PDF says so instead of doing nothing. Deleting never touches
+  the file on disk. 13 assertions in `qw_ui_test` (`pagePass`), 5 in the macOS self-test.
+
+  Two real bugs came out of clicking through it, both worth the trip: the macOS PDF status line
+  built its text with `%s` on an `NSString` path, so the file name showed as mojibake and the last
+  argument swallowed the object (the file on disk was always fine, only the label was wrong — the
+  fix is the `%@` key); and `-application:openFile:` sent a dropped folder straight to `loadPath:`,
+  so the window complained "cannot read this file" before the batch list loaded correctly. Two
+  things the plan did not anticipate at all: the platform pref default for the sheet (`PdfSize`)
+  fell through to *the scan's own size* while the shared model defaulted to A4, and the page
+  operations only exist in the macOS menu — Windows and Linux have the model API but no row
+  affordance yet.

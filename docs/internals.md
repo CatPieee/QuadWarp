@@ -195,6 +195,29 @@ in `refreshPreview()` and `applyWarp()` alike, so the panel and the file take th
 - `qwRefine()` applies straighten first, then trim, and reports both (`skewDeg`, `cut[4]`) so the
   status line can say what happened. Straighten does nothing below 0.25°.
 
+## The page list
+
+`QwUi::savePdf()` no longer walks `_results` directly. It walks a page list, which is `_results`
+itself — the vector *is* the list, so there is one source of truth and no second edit surface to
+keep in sync. `pageCount()`, `pageAt(i)`, `removePage(i)`, `movePage(from, to)`,
+`removedPageCount()`, `restorePages()` are the whole API; `removePage` and `movePage` return false
+on an out-of-range or no-op request rather than throwing.
+
+Deletion is reversible because it remembers where the page was: `_removed` is a
+`std::vector<std::pair<int, std::string>>` of original position and path. `removePage` also
+decrements any remembered position above the one being removed, so the indices stay meaningful after
+several deletes; `restorePages` sorts by that position and inserts back, which is why restored pages
+land in their old places instead of at the end. `movePage(to, from)` on the file path is only ever
+a shuffle of the vector — no file is read, moved or rewritten, so a mistake costs a menu item, not
+data.
+
+macOS owns the same list twice by necessity: `_pdfPages` feeds the export, and the selected row is
+mapped back to a result path with `qwProgressDone(src, &out)`, then to an index with
+`selectedPageIndex`. When the selected row is not in the PDF, `selectedResultPath` returns nil and
+the command reports "that row is not in this PDF". The keys are model-level enums in spirit but the
+macOS side keeps its own menu items, because a list is a view concern and the shared model has no
+view.
+
 ## PDF
 
 `include/qw_pdf.h`, `src/qw_pdf.cpp`. One page = one JPEG embedded raw as `DCTDecode`, no

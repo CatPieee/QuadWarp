@@ -1225,6 +1225,13 @@ static int qwQualityPref(void) {
 - (int)pdfSize;
 - (int)quality;
 - (void)cycleQuality:(id)sender;
+- (NSString*)selectedResultPath;
+- (NSInteger)selectedPageIndex;
+- (void)moveSelectedPageBy:(NSInteger)delta;
+- (void)pageMoveUp:(id)sender;
+- (void)pageMoveDown:(id)sender;
+- (void)pageRemove:(id)sender;
+- (void)pagesRestore:(id)sender;
 - (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
 - (void)menuRefine:(NSMenuItem*)item;
@@ -1267,6 +1274,7 @@ static int qwQualityPref(void) {
     NSTableView* _table;
     NSMutableArray<NSString*>* _files;
     NSMutableArray<NSString*>* _pdfPages;   // this session's saved results, for one PDF
+    NSMutableArray<NSDictionary*>* _pdfRemoved;   // pages taken out of it, with their old place
     NSMutableIndexSet* _doneIdx;
     NSTextField* _listHead;      // "3 of 5 done" above the batch list
     QWListBar* _listBar;         // the same figure as a progress bar
@@ -1591,6 +1599,21 @@ static const int kRatioCount = 11;
                               [NSString stringWithFormat:@"page1%@.jpg", TL("_rectified")]];
     report([fm fileExistsAtPath:out1], @"The result lands next to the source, no dialog");
 
+    // The page list in front of the PDF: take the page out, put it back, and read the status the
+    // export leaves behind — a UTF-8 path in a %s slot used to come out as mojibake there.
+    [self loadIndex:0];
+    report([self selectedPageIndex] == 0, @"The done row maps to its page");
+    [self pageRemove:nil];
+    report(_pdfPages.count == 0 && _pdfRemoved.count == 1, @"Removing a page takes it out of the PDF");
+    report([_status.stringValue containsString:
+                            [NSString stringWithFormat:TL("Removed from the PDF (%d pages left)"), 0]],
+           @"and says how many are left");
+    [self pagesRestore:nil];
+    report(_pdfPages.count == 1 && _pdfRemoved.count == 0, @"Putting them back restores the page");
+    [self doPdf:nil];
+    report([_status.stringValue containsString:TL("_scanned")],
+           @"The PDF status names the file it wrote");
+
     // the finished image must still be ticked when the same folder is opened again
     [self openInputs:@[ dir ]];
     report([_doneIdx containsIndex:0], @"A finished image stays ticked after reopening");
@@ -1646,6 +1669,13 @@ static const int kRatioCount = 11;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender { return YES; }
 
 - (BOOL)application:(NSApplication*)sender openFile:(NSString*)filename {
+    // A folder is a batch, not an image: opening it as one used to end in "cannot read this file"
+    // and an alert, even though the batch behind it loaded fine.
+    BOOL isDir = NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:filename isDirectory:&isDir] && isDir) {
+        [self openInputs:@[ filename ]];
+        return YES;
+    }
     [self loadPath:filename];
     return YES;
 }
@@ -1777,6 +1807,32 @@ static const int kRatioCount = 11;
     }
     pdfItem.submenu = pdfMenu;
 
+    NSMenuItem* pagesItem = [NSMenuItem new];
+    [procMenu addItem:pagesItem];
+    NSMenu* pagesMenu = [[NSMenu alloc] initWithTitle:TL("Pages")];
+    NSMenuItem* pu = [pagesMenu addItemWithTitle:TL("Move page up")
+                                          action:@selector(pageMoveUp:)
+                                   keyEquivalent:[NSString stringWithFormat:@"%C", (unichar)NSUpArrowFunctionKey]];
+    pu.target = self;
+    pu.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    NSMenuItem* pd = [pagesMenu addItemWithTitle:TL("Move page down")
+                                          action:@selector(pageMoveDown:)
+                                   keyEquivalent:[NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey]];
+    pd.target = self;
+    pd.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [pagesMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* pr = [pagesMenu addItemWithTitle:TL("Remove page from the PDF")
+                                          action:@selector(pageRemove:)
+                                   keyEquivalent:[NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter]];
+    pr.target = self;
+    pr.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    NSMenuItem* pb = [pagesMenu addItemWithTitle:TL("Put removed pages back")
+                                          action:@selector(pagesRestore:)
+                                   keyEquivalent:@"z"];
+    pb.target = self;
+    pb.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    pagesItem.submenu = pagesMenu;
+
     NSMenuItem* qualItem = [NSMenuItem new];
     [procMenu addItem:qualItem];
     NSMenu* qualMenu = [[NSMenu alloc] initWithTitle:TL("Quality")];
@@ -1899,6 +1955,7 @@ static const int kRatioCount = 11;
     // batch list on the left (hidden while there is only one image)
     _files = [NSMutableArray array];
     _pdfPages = [NSMutableArray array];
+    _pdfRemoved = [NSMutableArray array];
     _doneIdx = [NSMutableIndexSet indexSet];
     _selIdx = -1;
     _listPane = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 26, 236, 770)];
@@ -2114,6 +2171,7 @@ static BOOL systemPrefersDark(void) {
 // sheet with a margin, which is what a printer expects.
 - (int)pdfSize {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    if (![d objectForKey:@"PdfSize"]) return QW_PDF_A4;   // the same default as the shared model
     const int v = (int)[d integerForKey:@"PdfSize"];
     return (v >= 0 && v < QW_PDF_SIZE_COUNT) ? v : QW_PDF_A4;
 }
@@ -2178,6 +2236,73 @@ static BOOL systemPrefersDark(void) {
     if (_pdfPages.count < 400) [_pdfPages addObject:path];
 }
 
+// The result file behind the selected row, if this session made one. A row finished in an
+// earlier run has a result on disk but no page here, because this PDF is this session's work.
+- (NSString*)selectedResultPath {
+    if (_selIdx < 0 || _selIdx >= (NSInteger)_files.count) return nil;
+    std::string out;
+    if (!qwProgressDone(_files[(NSUInteger)_selIdx].fileSystemRepresentation, &out)) return nil;
+    if (out.empty()) return nil;
+    return [NSString stringWithUTF8String:out.c_str()];
+}
+
+- (NSInteger)selectedPageIndex {
+    NSString* path = [self selectedResultPath];
+    if (!path) return -1;
+    return (NSInteger)[_pdfPages indexOfObject:path];
+}
+
+- (void)pageMoveUp:(id)sender { [self moveSelectedPageBy:-1]; }
+- (void)pageMoveDown:(id)sender { [self moveSelectedPageBy:+1]; }
+
+- (void)moveSelectedPageBy:(NSInteger)delta {
+    const NSInteger i = [self selectedPageIndex];
+    if (i < 0) {
+        [self setStatus:TL("That row is not in this PDF")];
+        return;
+    }
+    const NSInteger to = i + delta;
+    if (to < 0 || to >= (NSInteger)_pdfPages.count) return;
+    NSString* page = _pdfPages[(NSUInteger)i];
+    [_pdfPages removeObjectAtIndex:(NSUInteger)i];
+    [_pdfPages insertObject:page atIndex:(NSUInteger)to];
+    [self setStatus:[NSString stringWithFormat:TL("Moved to page %d of %d"),
+                                               (int)to + 1, (int)_pdfPages.count]];
+}
+
+- (void)pageRemove:(id)sender {
+    const NSInteger i = [self selectedPageIndex];
+    if (i < 0) {
+        [self setStatus:TL("That row is not in this PDF")];
+        return;
+    }
+    NSString* page = _pdfPages[(NSUInteger)i];
+    [_pdfRemoved addObject:@{@"at" : @(i), @"path" : page}];
+    [_pdfPages removeObjectAtIndex:(NSUInteger)i];
+    for (NSMutableDictionary* r in _pdfRemoved) {
+        const NSInteger at = [r[@"at"] integerValue];
+        if (at > i) r[@"at"] = @(at - 1);
+    }
+    [self setStatus:[NSString stringWithFormat:TL("Removed from the PDF (%d pages left)"),
+                                               (int)_pdfPages.count]];
+}
+
+- (void)pagesRestore:(id)sender {
+    if (_pdfRemoved.count == 0) return;
+    NSArray* order = [_pdfRemoved sortedArrayUsingComparator:^NSComparisonResult(NSDictionary* a,
+                                                                               NSDictionary* b) {
+        return [a[@"at"] compare:b[@"at"]];
+    }];
+    for (NSDictionary* r in order) {
+        NSInteger at = [r[@"at"] integerValue];
+        at = MAX(0, MIN(at, (NSInteger)_pdfPages.count));
+        [_pdfPages insertObject:r[@"path"] atIndex:(NSUInteger)at];
+    }
+    const NSUInteger back = _pdfRemoved.count;
+    [_pdfRemoved removeAllObjects];
+    [self setStatus:[NSString stringWithFormat:TL("All %d pages are back"), (int)back]];
+}
+
 // One PDF of the whole session. Pages come from the files already written, so the PDF holds
 // exactly what the user has, in order; with nothing written yet, the current warp is the page.
 - (void)doPdf:(id)sender {
@@ -2240,9 +2365,12 @@ static BOOL systemPrefersDark(void) {
         return;
     }
     _lastDir = folder;
-    NSString* msg = [NSString stringWithFormat:TL("Saved %s (%d pages, %d dpi, %s)"),
-                                               path.fileSystemRepresentation,
-                                               (int)pages.size(), 300, TL(qwPdfSizeLabel([self pdfSize]))];
+    // %@ rather than %s: NSString's %s decodes its argument with the legacy C-string encoding,
+    // so a UTF-8 path with a Chinese suffix would come out as mojibake even though the file
+    // itself is named correctly.
+    NSString* msg = [NSString stringWithFormat:TL("Saved %@ (%d pages, %d dpi, %@)"),
+                                               path, (int)pages.size(), 300,
+                                               TL(qwPdfSizeLabel([self pdfSize]))];
     [self setStatus:msg];
     [self showToast:msg];
 }

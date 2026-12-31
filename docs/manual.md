@@ -279,6 +279,28 @@ file, the current one is highlighted, and saved ones get a tick.
 - Folders can also be dropped on the window, and on Linux the built-in picker has an
   "All in folder" button.
 
+## Pages before the PDF
+
+The PDF is written from a **page list**, not straight off the pile of files this session saved. The
+list starts as everything you produced, in order, and you can edit it before exporting — without
+touching anything on disk. A page you take out is still saved as its own file; it just is not in
+this PDF.
+
+On macOS, select a row in the list on the left and use **Process ▸ Pages**:
+
+| Menu item | Keys | What it does |
+| --- | --- | --- |
+| Move page up | `⌥⌘↑` | One place earlier in the PDF |
+| Move page down | `⌥⌘↓` | One place later |
+| Remove page from the PDF | `⌥⌘⌫` | Out of this PDF, file untouched |
+| Put removed pages back | `⌥⌘Z` | Back where they were, not at the end |
+
+The status line counts what is left — "Removed from the PDF (1 page left)", "Moved to page 2 of 2",
+"All 2 pages are back" — and the PDF button exports exactly the list you see. Rows that are not part
+of this session's PDF (an older result already on disk, say) answer "that row is not in this PDF"
+instead of silently doing nothing. Windows and Linux have the same page operations in the shared
+model, but no list affordance yet.
+
 ## Magnifier
 
 The box in the bottom-right of the canvas enlarges the pixels under a selected corner or under

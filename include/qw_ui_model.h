@@ -52,7 +52,7 @@ enum QwKey {
     // Page operations on the row under the cursor. macOS drives these from Process ▸ Pages;
     // the two windows have no page list, so they send them as Alt + arrow / Delete / Z.
     QW_KEY_PAGE_UP, QW_KEY_PAGE_DOWN, QW_KEY_PAGE_OUT, QW_KEY_PAGES_BACK,
-    QW_KEY_SAVE_AS, QW_KEY_UNDO_SAVE
+    QW_KEY_SAVE_AS, QW_KEY_UNDO_SAVE, QW_KEY_SAVE_TIFF
 };
 
 // ---- requests the back end has to serve ----
@@ -163,6 +163,9 @@ public:
     // One PDF of everything this run produced, in list order: the finished pages of the
     // batch followed (or replaced) by the result of the current image.
     bool savePdf(std::string& savedPath, std::string& err);
+    // The same page list as one TIFF: what a scanner hands over, and what a client who asks for
+    // "the scan" usually means. Written by our own encoder, so the bytes are the same everywhere.
+    bool saveTiff(std::string& savedPath, std::string& err);
     // Save to a path someone picked: the same pixels Save produces, with the name and format
     // taken from the path. ".pdf" writes a one-page PDF on this session's sheet size.
     bool saveAs(const std::string& targetUtf8, std::string& err);
@@ -303,6 +306,8 @@ private:
     int _lastSavedPage = -1;
     void recomputeRowPages();
     void writeJob();                // the page list, next to the ledger
+    bool collectOutputPages(std::vector<Img>& out);   // what PDF and TIFF are built from
+    std::string outputPathFor(const char* ext);       // <base>_scanned.<ext>, never overwriting
     std::string _jobNote;           // "Continued the job you left", re-said once the row is picked
     bool renderOut(Img& out, QwRefineResult& refined, std::string& err);
     void rememberCrop();            // the corners this file was left with, into the ledger

@@ -365,6 +365,25 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
+## The TIFF writer
+
+`include/qw_tiff.h` + `src/qw_tiff.cpp`, about 250 lines and no dependencies. Header is `II`, 42, and
+the offset of the first IFD; each page is an IFD of twelve entries (width, height, bits, compression,
+photometric, strip offset, samples, rows per strip, strip bytes, x/y resolution, resolution unit)
+followed by its pixels, and each IFD's last four bytes point at the next one, so the pages are a
+linked list the reader walks.
+
+Two things are worth knowing. Offsets cannot be known before the bytes are written, so the buffer is
+built in one pass and then patched: the header's first-IFD pointer, each page's `next` pointer, and
+each page's `StripOffsets` (which sits at a fixed place, `ifd + 2 + 5 * 12 + 8`, because the entries
+are always written in tag order). Values that do not fit in four bytes — the three `BitsPerSample`s,
+the two resolutions — are stored right after their IFD, and their value field holds the offset.
+
+The other thing is that TIFF has no notion of "page": a reader that only wants the first page stops at
+the first IFD, and a reader that wants them all follows the chain. That is why `sips` and
+`tiffutil -info` both accept our files, and why the test parses the chain itself instead of trusting
+a loader.
+
 ## The job file
 
 `include/qw_job.h` + `src/qw_job.cpp`. A tab-separated text file, `job.txt`, in the same folder as

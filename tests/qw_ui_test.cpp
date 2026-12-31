@@ -902,6 +902,87 @@ static void saveAsPass(const char* sample) {
     for (const auto& p : {png, jpg, pdf}) fs::remove(fs::u8path(p), ec);
 }
 
+// One TIFF for the whole page list, and the same list the PDF is built from.
+static void tiffPass(const char* sample) {
+    printf("\n-- pages as one TIFF --\n");
+    freshLedger();
+    std::error_code ec;
+    const fs::path dir = fs::u8path(scratchPath("qw_tiff_dir"));
+    fs::create_directories(dir, ec);
+    const fs::path a = dir / "t1.jpg", b = dir / "t2.jpg";
+    for (const auto& f : {a, b}) {
+        fs::copy_file(fs::u8path(sample), f, fs::copy_options::overwrite_existing, ec);
+        check(!ec, "sample copied for the TIFF pass");
+    }
+
+    // How many pages does a chain of IFDs hold? The only honest way to check a container. Both
+    // byte orders, because our writer is little-endian and the platform's own TIFF is not
+    // required to be -- and it may add a thumbnail IFD, which still counts as a page here.
+    auto pageCount = [](const std::string& bytes) {
+        if (bytes.size() < 8) return -1;
+        const bool le = bytes[0] == 'I' && bytes[1] == 'I';
+        const bool be = bytes[0] == 'M' && bytes[1] == 'M';
+        if (!le && !be) return -1;
+        if (le ? (bytes[2] | (bytes[3] << 8)) != 42 : (bytes[3] | (bytes[2] << 8)) != 42) return -1;
+        auto u16 = [&](size_t at) {
+            const int a = (unsigned char)bytes[at], b = (unsigned char)bytes[at + 1];
+            return le ? (a | (b << 8)) : (b | (a << 8));
+        };
+        auto u32 = [&](size_t at) {
+            const long long a = (unsigned char)bytes[at], b = (unsigned char)bytes[at + 1];
+            const long long c = (unsigned char)bytes[at + 2], d = (unsigned char)bytes[at + 3];
+            return le ? (a | (b << 8) | (c << 16) | (d << 24)) : (d | (c << 8) | (b << 16) | (a << 24));
+        };
+        long long ifd = u32(4);
+        int n = 0;
+        while (ifd > 0 && ifd + 2 < (long long)bytes.size() && n < 100) {
+            const int entries = u16((size_t)ifd);
+            if (entries <= 0 || entries > 1000) break;
+            ifd = u32((size_t)ifd + 2 + (size_t)entries * 12);
+            n++;
+        }
+        return n;
+    };
+
+    QwUi ui;
+    ui.resize(1240, 840);
+    std::string err;
+    check(ui.openList({a.u8string(), b.u8string()}, err), "two pages open for the TIFF pass");
+    std::string r1, r2, e;
+    check(ui.applyWarp(r1, e) && ui.applyWarp(r2, e), "both pages are saved");
+
+    std::string tif, terr;
+    check(ui.saveTiff(tif, terr), "the page list is written as one TIFF");
+    if (!terr.empty()) printf("     error: %s\n", terr.c_str());
+    check(tif.size() > 4 && tif.substr(tif.size() - 4) == ".tif", "the name ends in .tif");
+    const std::string bytes = readAllBytes(tif);
+    check(pageCount(bytes) == 2, "and it holds exactly the two pages");
+    check(std::string(ui.status()).find("TIFF") != std::string::npos, "the status line says TIFF");
+
+    // taking a page out of the list takes it out of the TIFF too: one list, one truth
+    check(ui.removePage(0), "a page is dropped");
+    std::string tif2, terr2;
+    check(ui.saveTiff(tif2, terr2), "the shorter list is written again");
+    check(tif2 != tif, "under its own name, not over the first one");
+    check(pageCount(readAllBytes(tif2)) == 1, "and the new file holds one page");
+    check(pageCount(readAllBytes(tif)) == 2, "the first file was left alone");
+
+    // a single-page Save As to .tif is a TIFF, not a PNG wearing a .tif name
+    ui.restorePages();
+    const std::string one = scratchPath("qw_one.tif");
+    std::string e2;
+    check(ui.saveAs(one, e2), "Save As writes a .tif");
+    // The platform's own writer is allowed to add a thumbnail IFD, so count pages loosely here:
+    // what must hold is that a .tif is a TIFF and reads back at the size of the page.
+    const std::string oneBytes = readAllBytes(one);
+    check(pageCount(oneBytes) >= 1, "one page, and it is really a TIFF");
+    Img backOne = loadImageFile(one.c_str());
+    check(backOne.ok() && backOne.w == 1787, "which reads back at the width of the page");
+
+    for (const auto& p : {r1, r2, tif, tif2, one, a.u8string(), b.u8string()}) fs::remove(fs::u8path(p), ec);
+    fs::remove(dir, ec);
+}
+
 // The job that survives closing the app: order, removals and the settings come back tomorrow.
 static void jobPass(const char* sample) {
     printf("\n-- continuing a job --\n");
@@ -1083,6 +1164,7 @@ int main(int argc, char** argv) {
     saveAsPass(sample);
     undoSavePass(sample);
     jobPass(sample);
+    tiffPass(sample);
     meshPass(sample);
 
     printf("\n%s\n", gFails == 0 ? "UI model tests passed" : "some checks failed");

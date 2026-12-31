@@ -21,6 +21,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 10 | Undo a save: put the previous version of a file back | S | yes | **done, 1.8.1** |
 | 11 | A scan job that survives closing the app | M | yes | **done, 1.9.0** |
 | 12 | Folders listed in the order they were scanned | S | yes | **done, 1.9.1** |
+| 13 | Multi-page TIFF output | M | yes | **done, 1.10.0** |
 
 ## Definition of done, for every item
 
@@ -278,6 +279,32 @@ generation, replaced by the next save. macOS: Process ▸ Take the last save bac
 Linux: Alt+R through `mapPageKey`. Assertions in `qw_ui_test`: 23 of them, both directions, the page
 count going down and back, the `.undone` file appearing and being replaced, and `newTask` clearing
 the history.
+
+## 13. Multi-page TIFF output — done (1.10.0)
+
+**Why.** TIFF is what every document scanner has produced for thirty years; a scanner tool that can
+only hand back a PDF is half a tool, and a client who asks for "the scan" usually means the TIFF.
+It is also the format that survives retouching: no re-encoding, no JPEG generation loss.
+
+**Shape.** Our own baseline writer (`qw_tiff.h/.cpp`): little-endian, uncompressed, one strip per
+page, IFDs chained, resolution written from the DPI setting, gray kept gray. The model gained
+`saveTiff` next to `savePdf`, with the page-collection and target-naming pulled out into
+`collectOutputPages` / `outputPathFor` so both exports read the same list. Keys: ⌥⌘T on macOS
+(Process ▸ Save the pages as TIFF…), Alt+T through `mapPageKey` on Windows and Linux.
+
+**Verify.** `qw_test`, "multi-page TIFF": fourteen assertions — header and magic, a chain of three
+pages with their own sizes, uncompressed, the strip being exactly the pixels, the first page reading
+back through the platform loader with the pixels that went in, a gray page staying one channel, an
+empty image refused. `qw_ui_test`, "pages as one TIFF": sixteen assertions — two saved pages make a
+two-page file, dropping a page makes the next export one page and leaves the first file alone, and
+Save As to `.tif` writes a real TIFF.
+
+**Done.** Written as planned. Two things fell out of it: the `.tif` extension on the portable back end
+used to fall through to the PNG encoder (a `.tif` holding PNG bytes — now it calls the TIFF writer,
+and `qwFormatCanWrite` says yes), and the test's own IFD walker read offsets with signed chars, so a
+byte above 0x7F turned the next-IFD pointer negative and the walk stopped after one page. The writer
+was right both times; the walker was wrong. `tiffutil -info` on the produced file reports both pages
+at 300 dpi, RGB, uncompressed, which is the check that matters.
 
 ## 12. Folders listed in the order they were scanned — done (1.9.1)
 

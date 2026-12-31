@@ -421,6 +421,7 @@ int mapPageKey(KeySym ks) {
         case XK_Delete: return QW_KEY_PAGE_OUT;
         case XK_z: case XK_Z: return QW_KEY_PAGES_BACK;
         case XK_r: case XK_R: return QW_KEY_UNDO_SAVE;   // Alt+R: take the last save back
+        case XK_t: case XK_T: return QW_KEY_SAVE_TIFF;   // Alt+T: the page list as one TIFF
         default: return QW_KEY_NONE;
     }
 }

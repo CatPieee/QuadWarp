@@ -8,6 +8,7 @@
 #include "qw_theme.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
+#include "qw_tiff.h"
 #include "qw_refine.h"
 
 #include <algorithm>
@@ -1219,37 +1220,25 @@ void QwUi::restorePages() {
     setStatus(msg);
 }
 
-bool QwUi::savePdf(std::string& savedPath, std::string& err) {
-    std::vector<QwPdfPage> pages;
-
-    // Every page is re-encoded from pixels at 92, even when the file on disk is already a
-    // JPEG: a CMYK or progressive JPEG embedded as-is would be a page some readers refuse,
-    // and the second generation is invisible at 92.
-    auto addImage = [&](const Img& img) {
-        QwPdfPage page;
-        page.w = img.w;
-        page.h = img.h;
-        page.c = img.c;
-        page.dpi = _dpi;
-        if (!encodeImageToMemory(img, "jpg", 92, page.jpeg)) return false;
-        pages.push_back(std::move(page));
-        return true;
-    };
-
+// What an export is built from: the page list, in order, as pixels. With nothing written yet for
+// this session, the warp in hand is the one page.
+bool QwUi::collectOutputPages(std::vector<Img>& out) {
     namespace fs = std::filesystem;
     std::error_code ec;
+    out.clear();
     for (const auto& path : _results) {
         if (!fs::is_regular_file(pathFromUtf8(path), ec)) continue;
         Img img = loadImageFile(path.c_str());
-        if (!img.ok()) continue;
-        if (!addImage(img)) { err = T("PDF export failed"); return false; }
+        if (img.ok()) out.push_back(std::move(img));
     }
-    // Nothing written yet this session, but there is a warp in hand: the PDF is that one page.
-    if (pages.empty() && _lastOut.ok()) {
-        if (!addImage(_lastOut)) { err = T("PDF export failed"); return false; }
-    }
-    if (pages.empty()) { err = T("Nothing to put in a PDF yet"); return false; }
+    if (out.empty() && _lastOut.ok()) out.push_back(_lastOut);
+    return !out.empty();
+}
 
+// <base>_scanned.<ext> beside the source, numbered until the name is free.
+std::string QwUi::outputPathFor(const char* ext) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
     fs::path dir;
     if (!_path.empty()) dir = pathFromUtf8(_path).parent_path();
     if (dir.empty()) {
@@ -1258,29 +1247,85 @@ bool QwUi::savePdf(std::string& savedPath, std::string& err) {
     }
     if (dir.empty()) dir = fs::current_path();
     const std::string base = _outBase.empty() ? T("Result") : _outBase;
-
-    fs::path target;
     for (int i = 1; i < 1000; ++i) {
-        std::string name = base + T("_scanned") + (i == 1 ? "" : std::to_string(i)) + ".pdf";
-        target = dir / pathFromUtf8(name);
-        if (!fs::exists(target)) break;
+        const std::string name = base + T("_scanned") + (i == 1 ? "" : std::to_string(i)) + ext;
+        const fs::path target = dir / pathFromUtf8(name);
+        if (!fs::exists(target)) return pathToUtf8(target);
     }
-    const std::string p = pathToUtf8(target);
+    return pathToUtf8(dir / (base + T("_scanned") + ext));
+}
+
+bool QwUi::savePdf(std::string& savedPath, std::string& err) {
+    std::vector<Img> images;
+    if (!collectOutputPages(images)) { err = T("Nothing to put in a PDF yet"); return false; }
+
+    std::vector<QwPdfPage> pages;
+    // Every page is re-encoded from pixels at 92, even when the file on disk is already a
+    // JPEG: a CMYK or progressive JPEG embedded as-is would be a page some readers refuse,
+    // and the second generation is invisible at 92.
+    for (const Img& img : images) {
+        QwPdfPage page;
+        page.w = img.w;
+        page.h = img.h;
+        page.c = img.c;
+        page.dpi = _dpi;
+        if (!encodeImageToMemory(img, "jpg", 92, page.jpeg)) {
+            err = T("PDF export failed");
+            return false;
+        }
+        pages.push_back(std::move(page));
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string p = outputPathFor(".pdf");
+    const std::string base = _outBase.empty() ? T("Result") : _outBase;
     QwPdfLayout layout;
     layout.size = _pdfSize;
     layout.marginPt = 18.0;
     if (!qwWritePdfWith(p.c_str(), pages, layout, base.c_str(), err)) {
-        if (err.empty()) err = T("Cannot write file: ") + p;
-        else err = std::string(T("Cannot write file: ")) + p;
+        err = std::string(T("Cannot write file: ")) + p;
         return false;
     }
     savedPath = p;
-    qwPrefSet("lastdir", pathToUtf8(dir));
+    qwPrefSet("lastdir", pathToUtf8(pathFromUtf8(p).parent_path()));
     qwPrefFlush();
 
     char msg[1024];
     snprintf(msg, sizeof msg, T("Saved %s (%d pages, %d dpi, %s)"), p.c_str(), (int)pages.size(),
              _dpi, T(qwPdfSizeLabel(_pdfSize)));
+    const long long bytes = (long long)fs::file_size(pathFromUtf8(p), ec);
+    if (bytes > 0) {
+        char withSize[1200];
+        snprintf(withSize, sizeof withSize, "%s · %s", msg, humanBytes(bytes).c_str());
+        snprintf(msg, sizeof msg, "%s", withSize);
+    }
+    setStatus(msg);
+    toast(msg, true);
+    _dirty = true;
+    return true;
+}
+
+// The same pages, as one TIFF. No re-encoding: a TIFF holds the pixels as they are, which is why
+// it is the format to hand to someone who will run OCR or retouch the page later.
+bool QwUi::saveTiff(std::string& savedPath, std::string& err) {
+    std::vector<Img> images;
+    if (!collectOutputPages(images)) { err = T("Nothing to put in a TIFF yet"); return false; }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string p = outputPathFor(".tif");
+    if (!qwWriteTiffMulti(p.c_str(), images, _dpi, err)) {
+        err = std::string(T("Cannot write file: ")) + p;
+        return false;
+    }
+    savedPath = p;
+    qwPrefSet("lastdir", pathToUtf8(pathFromUtf8(p).parent_path()));
+    qwPrefFlush();
+
+    char msg[1024];
+    snprintf(msg, sizeof msg, T("Saved %s (%d pages, %d dpi, TIFF)"), p.c_str(),
+             (int)images.size(), _dpi);
     const long long bytes = (long long)fs::file_size(pathFromUtf8(p), ec);
     if (bytes > 0) {
         char withSize[1200];
@@ -1963,6 +2008,12 @@ void QwUi::key(int code, bool shift) {
             if (canUndoSave()) { if (!undoSave(ue) && !ue.empty()) setStatus(ue); }
             else if (canRedoSave()) { if (!redoSave(ue) && !ue.empty()) setStatus(ue); }
             else setStatus(T("There is no save to take back"));
+            break;
+        }
+        case QW_KEY_SAVE_TIFF: {
+            // The same page list as the PDF button, in the format scanners speak.
+            std::string p, e;
+            if (!saveTiff(p, e) && !e.empty()) setStatus(e);
             break;
         }
         case QW_KEY_V: _req = QW_REQ_PASTE; break;

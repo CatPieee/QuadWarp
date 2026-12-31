@@ -224,6 +224,7 @@ drifts, which is what the fine-tuning is for.
 | Fit to window | Cmd+F (Ctrl+F) |
 | Move a row's page up / down in the PDF | Alt+↑ / Alt+↓ (Windows, Linux; macOS uses Process ▸ Pages) |
 | Take the last save back (or put it back) | ⌥⌘R (macOS), Alt+R (Windows, Linux) |
+| Save the page list as one TIFF | ⌥⌘T (macOS, Process ▸ Save the pages as TIFF…), Alt+T (Windows, Linux) |
 | Take a row's page out of the PDF | Alt+Delete (Windows, Linux) |
 | Put removed pages back | Alt+Z (Windows, Linux) |
 | Magnetic corners on/off | toolbar button (macOS also Shift+Cmd+S) |
@@ -335,6 +336,20 @@ The two window builds have no page list to click in, so the same four operations
 and they act on the row the list is showing: **Alt+↑** / **Alt+↓** move that row's page one place,
 **Alt+Delete** takes it out of the PDF, **Alt+Z** puts the removed pages back where they were. Click a
 row first — the page being moved is the one that row produced, not the one at the top of the list.
+
+## A TIFF of the pages
+
+**⌥⌘T** (macOS, Process ▸ **Save the pages as TIFF…**) or **Alt+T** on the two window builds writes
+the same page list the PDF button uses as one multi-page TIFF, `<name>_scanned.tif` beside the source.
+Nothing is re-encoded and nothing is compressed: the pages are the pixels that were saved, which is
+what makes a TIFF the right thing to hand over when someone else will run OCR on it, retouch it, or
+archive it for a decade. The resolution in the file is the one in the DPI setting; gray pages stay
+gray, so a black-and-white scan is a third of the size of an RGB one.
+
+The writer is our own (baseline TIFF, little-endian, one strip per page), so the file is the same on
+all three platforms and no library is involved. It also means **Save as… → `.tif`** now really writes
+a TIFF, on every platform — a `.tif` holding PNG bytes, which is what the portable build used to do,
+is the kind of lie a file extension must not tell.
 
 ## The job picks up where you left it
 

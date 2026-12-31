@@ -54,6 +54,7 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - Fine tuning that actually lands on the line: draggable magnifier, arrow keys nudge a corner one pixel at a time, `Cmd/Ctrl+Z` undoes
 - **Cleanup for the finished scan**: one button cycles Original → Grayscale → Black & white → Shadow off; the panel shows the cleaned page, and the file that gets written is the same page
 - **One PDF, many pages**: everything a session produced, in list order, as one file with real page geometry; the page itself can be the size of the scan, A4 or Letter, at a real margin
+- **One TIFF for the pages**: ⌥⌘T (Alt+T on Windows and Linux) writes the page list as a multi-page TIFF with our own encoder — uncompressed, nothing re-encoded, DPI written
 - **Folders list in scan order**: `scan 2` before `scan 10`, `007` equals `7`, case does not decide — a 300-page batch arrives numbered 1 to 300
 - **The job survives the app**: the page order, the pages taken out and the sheet/quality settings are written next to the ledger as `job.txt`, and opening the same folder again continues exactly where you stopped
 - **Take a save back**: ⌥⌘R on macOS (Process ▸ Take the last save back), Alt+R on Windows and Linux — the file is moved aside, not deleted, and the page leaves the PDF list until you press it again

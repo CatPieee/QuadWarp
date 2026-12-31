@@ -5,6 +5,7 @@
 #include "qw_enhance.h"
 #include "qw_pdf.h"
 #include "qw_refine.h"
+#include "qw_tiff.h"
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -734,6 +735,91 @@ int main(int argc, char** argv) {
         }
         for (const auto& n : names) fs::remove(dir / n, ec);
         fs::remove(dir, ec);
+    }
+
+
+    // -- one TIFF holding several pages: the container the scanner world hands over --
+    {
+        printf("\n-- multi-page TIFF --\n");
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const std::string path = (fs::temp_directory_path(ec) / "qw_pages.tif").u8string();
+        fs::remove(fs::u8path(path), ec);
+
+        Img a(64, 48, 3);
+        for (size_t i = 0; i < a.px.size(); i++) a.px[i] = (unsigned char)(i * 7 % 251);
+        Img b(32, 16, 1);
+        for (size_t i = 0; i < b.px.size(); i++) b.px[i] = (unsigned char)(i * 3 % 200);
+        Img c(10, 10, 3);
+        for (size_t i = 0; i < c.px.size(); i++) c.px[i] = 128;
+        std::vector<Img> pages{a, b, c};
+
+        std::string err;
+        check(qwWriteTiffMulti(path.c_str(), pages, 300, err), "three pages are written as one TIFF");
+        if (!err.empty()) printf("     error: %s\n", err.c_str());
+
+        const std::string all = readAllBytes(path);
+        const std::vector<unsigned char> bytes(all.begin(), all.end());
+        check(bytes.size() > 8 && bytes[0] == 'I' && bytes[1] == 'I', "it starts like a little-endian TIFF");
+        const int magic = bytes.size() > 4 ? (bytes[2] | (bytes[3] << 8)) : 0;
+        check(magic == 42, "with the TIFF magic number");
+
+        // Walk the IFD chain the way a reader does: how many pages, and are the fields right?
+        auto u16 = [&](size_t at) {
+            return (int)((unsigned char)bytes[at] | ((unsigned char)bytes[at + 1] << 8));
+        };
+        auto u32 = [&](size_t at) {
+            return (long long)((unsigned char)bytes[at] | ((unsigned char)bytes[at + 1] << 8) |
+                               ((unsigned char)bytes[at + 2] << 16) |
+                               ((long long)(unsigned char)bytes[at + 3] << 24));
+        };
+        size_t ifd = (size_t)u32(4);
+        int count = 0, pagesSeen = 0;
+        bool fieldsOk = true;
+        long long stripBytes = 0;
+        while (ifd + 2 <= bytes.size() && count < 100) {
+            const int n = u16(ifd);
+            for (int i = 0; i < n; i++) {
+                const size_t e = ifd + 2 + (size_t)i * 12;
+                if (e + 12 > bytes.size()) { fieldsOk = false; break; }
+                const int tag = u16(e);
+                const int value = (int)u32(e + 8);
+                if (tag == 256 && count == 0 && value != 64) fieldsOk = false;
+                if (tag == 257 && count == 0 && value != 48) fieldsOk = false;
+                if (tag == 259 && value != 1) fieldsOk = false;      // uncompressed
+                if (tag == 277 && count == 1 && value != 1) fieldsOk = false;   // the gray page
+                if (tag == 279 && count == 0) stripBytes = u32(e + 8);
+            }
+            pagesSeen++;
+            const long long next = u32(ifd + 2 + (size_t)n * 12);
+            count++;
+            if (next <= 0) break;
+            ifd = (size_t)next;
+        }
+        check(pagesSeen == 3, "the chain holds three pages");
+        check(fieldsOk, "the first page keeps its size, and nothing is compressed");
+        check(stripBytes == 64LL * 48 * 3, "the strip is exactly the pixels of the first page");
+
+        // and a reader agrees: the first page comes back with the same pixels
+        Img back = loadImageFile(path.c_str());
+        check(back.ok() && back.w == 64 && back.h == 48 && back.c == 3,
+              "the first page reads back at its own size");
+        bool same = back.ok();
+        for (size_t i = 0; same && i < a.px.size(); i += 97)
+            if (back.px[i] != a.px[i]) same = false;
+        check(same, "with the pixels that went in");
+
+        // a gray page stays gray, and a page that is not an image is refused
+        std::vector<Img> onlyGray{b};
+        const std::string gpath = (fs::temp_directory_path(ec) / "qw_gray.tif").u8string();
+        check(qwWriteTiffMulti(gpath.c_str(), onlyGray, 300, err), "a gray page is written too");
+        Img g = loadImageFile(gpath.c_str());
+        check(g.ok() && g.c == 1 && g.w == 32, "and reads back as one channel");
+        std::vector<Img> none{Img()};
+        check(!qwWriteTiffMulti(gpath.c_str(), none, 300, err) && !err.empty(),
+              "an empty image is refused with a reason");
+
+        for (const auto& p : {path, gpath}) fs::remove(fs::u8path(p), ec);
     }
 
     printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);

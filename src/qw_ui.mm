@@ -7,6 +7,7 @@
 #include "qw_theme.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
+#include "qw_tiff.h"
 #include "qw_refine.h"
 #include "qw_io.h"
 #include "qw_cli.h"
@@ -1395,6 +1396,7 @@ static int qwQualityPref(void) {
 - (void)pageRemove:(id)sender;
 - (void)pagesRestore:(id)sender;
 - (void)undoSave:(id)sender;
+- (void)doTiff:(id)sender;
 - (void)edgesStraight:(id)sender;
 - (void)menuQuality:(NSMenuItem*)item;
 - (void)menuPdfSize:(NSMenuItem*)item;
@@ -2092,6 +2094,12 @@ static const int kRatioCount = 11;
     undoItem.target = self;
     undoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
 
+    NSMenuItem* tiffItem = [procMenu addItemWithTitle:TL("Save the pages as TIFF…")
+                                               action:@selector(doTiff:)
+                                        keyEquivalent:@"t"];
+    tiffItem.target = self;
+    tiffItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+
     NSMenuItem* edgesItem = [procMenu addItemWithTitle:TL("Put the edges back straight")
                                                 action:@selector(edgesStraight:)
                                          keyEquivalent:@"m"];
@@ -2702,6 +2710,53 @@ static BOOL systemPrefersDark(void) {
     NSString* msg = [NSString stringWithFormat:TL("Saved %@ (%d pages, %d dpi, %@)"),
                                                path, (int)pages.size(), 300,
                                                TL(qwPdfSizeLabel([self pdfSize]))];
+    [self setStatus:msg];
+    [self showToast:msg];
+}
+
+// The same pages as one TIFF. Our own writer, so the bytes are the same on all three platforms and
+// nothing is re-encoded: a TIFF keeps the pixels as they are.
+- (void)doTiff:(id)sender {
+    std::vector<Img> pages;
+    for (NSString* path in _pdfPages) {
+        Img img = loadImageFile(path.fileSystemRepresentation);
+        if (img.ok()) pages.push_back(std::move(img));
+    }
+    if (pages.empty()) {
+        if (![_canvas hasImage] || _canvas.pointCount != 4) {
+            [self setStatus:TL("Nothing to put in a TIFF yet")];
+            return;
+        }
+        NSSize os = [self outSize];
+        float q[8], mids[8];
+        [_canvas getQuad:q];
+        [_canvas getMids:mids];
+        Img out = [_canvas anyMidMoved]
+                      ? warpByMesh(*[_canvas imagePtr], q, mids, (int)os.width, (int)os.height)
+                      : warpByQuad(*[_canvas imagePtr], q, (int)os.width, (int)os.height);
+        if (!out.ok()) { [self setStatus:TL("TIFF export failed")]; return; }
+        qwRefine(out, [self refineMode]);
+        qwEnhance(out, [self enhMode]);
+        pages.push_back(std::move(out));
+    }
+    NSString* folder = _srcPath.length ? _srcPath.stringByDeletingLastPathComponent
+                                      : (_lastDir.length ? _lastDir : NSHomeDirectory());
+    NSString* base = _outBase.length ? _outBase : TL("Result");
+    NSString* name = [base stringByAppendingString:TL("_scanned")];
+    NSString* path = [folder stringByAppendingPathComponent:[name stringByAppendingString:@".tif"]];
+    for (int i = 2; i < 1000; ++i) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) break;
+        path = [folder stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"%@%d.tif", name, i]];
+    }
+    std::string err;
+    if (!qwWriteTiffMulti(path.fileSystemRepresentation, pages, 300, err)) {
+        [self setStatus:TL("TIFF export failed")];
+        return;
+    }
+    _lastDir = folder;
+    NSString* msg = [NSString stringWithFormat:TL("Saved %@ (%d pages, %d dpi, TIFF)"),
+                                               path, (int)pages.size(), 300];
     [self setStatus:msg];
     [self showToast:msg];
 }

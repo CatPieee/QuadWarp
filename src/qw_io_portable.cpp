@@ -1,6 +1,7 @@
 // Portable image I/O (non-Apple platforms): stb_image + stb_image_write, no system deps
 // Apple platforms use qw_io.mm (ImageIO); both implement the same interface
 #include "qw_io.h"
+#include "qw_tiff.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "../third_party/stb/stb_image.h"      // every format stb knows: JPEG, PNG, BMP, TGA,
@@ -209,6 +210,7 @@ bool qwFormatCanWrite(int fmt) {
         case QW_FMT_PNG:
         case QW_FMT_BMP:
         case QW_FMT_TGA:
+        case QW_FMT_TIFF:   // our own baseline writer, in qw_tiff.cpp
             return true;
         default:
             return false;
@@ -296,6 +298,14 @@ bool saveImageFile(const Img& img, const char* path, int quality, int dpi) {
     if (!img.ok() || !path) return false;
     int fmt = qwFormatFromPath(path);
     if (!qwFormatCanWrite(fmt)) fmt = QW_FMT_PNG;   // unknown extension: PNG
+
+    // A single-page TIFF is the same writer with one page: before this it fell through to PNG and
+    // a .tif file held PNG bytes, which is a lie a file extension must not tell.
+    if (fmt == QW_FMT_TIFF) {
+        std::vector<Img> one{img};
+        std::string err;
+        return qwWriteTiffMulti(path, one, dpi, err);
+    }
 
     // BMP has no grayscale or 6-byte pixel form here: expand gray to RGB once.
     Img gray3;

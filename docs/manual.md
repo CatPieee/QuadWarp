@@ -365,6 +365,19 @@ the folder opens empty rather than pretending. Jobs belong to their folder, so a
 starts with a clean list. **New task** throws the job away on purpose: that is how you say the batch
 is finished.
 
+## The folder remembers what it needs
+
+Paper, quality and resolution belong to the folder, not to the app. Change any of them while a
+folder is open and that folder has been taught: the next time it is opened — as a batch, as a
+folder, or by opening one picture from it — the status line says "This folder keeps A4 · Balanced ·
+200 dpi" and the toolbar is already there. A folder nobody has taught is left exactly as it is, so
+nothing changes behind your back.
+
+The three are kept per folder, so a folder of A4 minutes and a folder of Letter invoices each come
+back as themselves even when you alternate between them. They live in `habits.txt` next to the
+settings; deleting a line (or the whole file) is how you forget a folder. `QW_CONFIG_DIR` moves the
+file with the rest of the settings.
+
 ## Taking a save back
 
 A page saved in haste is one key away from undone: **⌥⌘R** (macOS, Process ▸ **Take the last save

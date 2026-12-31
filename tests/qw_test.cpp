@@ -2,6 +2,7 @@
 #include "qw_core.h"
 #include "qw_io.h"
 #include "qw_progress.h"
+#include "qw_job.h"
 #include "qw_enhance.h"
 #include "qw_pdf.h"
 #include "qw_refine.h"
@@ -737,6 +738,37 @@ int main(int argc, char** argv) {
         fs::remove(dir, ec);
     }
 
+
+    // -- a folder's habits: one line each, in one file next to the settings --
+    {
+        printf("\n-- folder habits --\n");
+        std::error_code hec;
+        fs::remove(fs::u8path(qwHabitPath()), hec);
+        QwHabit h;
+        check(!qwHabitLoad("/nowhere/at/all", &h), "a folder nobody taught has no habit");
+        check(qwHabitSave("/nowhere/at/all", 1, 0, 200), "teaching it writes the file");
+        check(fs::exists(fs::u8path(qwHabitPath()), hec), "which lands next to the settings");
+        check(qwHabitLoad("/nowhere/at/all", &h) && h.valid, "and it reads back");
+        check(h.sheet == 1 && h.quality == 0 && h.dpi == 200, "with the three it was given");
+
+        check(qwHabitSave("/somewhere/else", 2, 1, 600), "a second folder gets its own line");
+        check(qwHabitLoad("/nowhere/at/all", &h) && h.dpi == 200, "the first one is untouched");
+        check(qwHabitLoad("/somewhere/else", &h) && h.dpi == 600 && h.sheet == 2,
+              "and the second reads its own");
+
+        check(qwHabitSave("/nowhere/at/all", 0, 2, 300), "teaching the first one again");
+        check(qwHabitLoad("/nowhere/at/all", &h) && h.sheet == 0 && h.quality == 2 && h.dpi == 300,
+              "replaces its line instead of adding a second");
+        {
+            std::ifstream in(fs::u8path(qwHabitPath()), std::ios::binary);
+            int lines = 0;
+            std::string line;
+            while (std::getline(in, line)) lines++;
+            check(lines == 2, "two folders, two lines");
+        }
+        check(!qwHabitSave("", 1, 1, 300), "an empty folder path is refused");
+        fs::remove(fs::u8path(qwHabitPath()), hec);
+    }
 
     // -- one TIFF holding several pages: the container the scanner world hands over --
     {

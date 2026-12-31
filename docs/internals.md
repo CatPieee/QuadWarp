@@ -365,7 +365,7 @@ row. Win32 reaches it through `QW_KEY_SAVE_AS` → `QW_REQ_SAVE_AS` → `GetSave
 request-then-dialog shape as Open. macOS needs nothing: the result window's Save… button is already
 an `NSSavePanel`. Linux has no dialog and keeps saving beside the source.
 
-## The TIFF writer
+## The TIFF writer, and the reader that was missing
 
 `include/qw_tiff.h` + `src/qw_tiff.cpp`, about 250 lines and no dependencies. Header is `II`, 42, and
 the offset of the first IFD; each page is an IFD of twelve entries (width, height, bits, compression,
@@ -383,6 +383,27 @@ The other thing is that TIFF has no notion of "page": a reader that only wants t
 the first IFD, and a reader that wants them all follows the chain. That is why `sips` and
 `tiffutil -info` both accept our files, and why the test parses the chain itself instead of trusting
 a loader.
+
+### The reader that was missing
+
+1.10.0 shipped a writer and no reader. On macOS that was invisible, because ImageIO reads TIFF; on
+Windows and Linux the portable back end leans on stb, which decodes JPEG, PNG, BMP, TGA, GIF, PSD,
+PNM and HDR and stops there. The result: after 1.9.9's `.tif` fix, saving a TIFF on those two
+platforms produced a file the same program could not open again — and the Windows test run said so,
+three assertions in `qw_test` and one in `qw_ui_test`, which the cross-compiled build found before
+anyone did.
+
+`qwReadTiffPage(path, pageIndex, out, &pageCount)` is that reader, in the same file, and it doubles
+as "open the TIFF a scan shop sent you": both byte orders, IFDs walked as a chain, `pageCount`
+reported so a caller can say how many pages there are, strips concatenated with `RowsPerStrip` (and
+the default of "one strip"), `StripOffsets`/`StripByteCounts` read as arrays, 8-bit samples only,
+gray / RGB / RGBA, `WhiteIsZero` flipped so 0 is black like everywhere else here, and two
+compressions: none, and PackBits. LZW and Deflate are refused rather than half-decoded — a page that
+fails loudly is worth more than a page that comes out as grey noise.
+
+`loadImageFile` on the portable back end calls it when stb has already said no, and
+`qwFormatCanRead(QW_FMT_TIFF)` now answers true there, so a `.tif` can be opened, warped and saved
+again on all three platforms.
 
 ## The job file
 
@@ -402,6 +423,25 @@ selection of more than one image, so a batch is never silently emptied by a rest
 
 It is deleted, not rewritten empty, when there is nothing to say: a single image is a session rather
 than a job, and `newTask` clears the file so the next folder does not inherit a finished batch.
+
+## The habits file
+
+`qwHabitSave` / `qwHabitLoad` in the same `qw_job.cpp`, but a different file on purpose: `job.txt` is
+one folder's pages and order, `habits.txt` is one line per folder ever opened, `dir<TAB>sheet<TAB>
+quality<TAB>dpi`, oldest first and capped at 240 lines so it cannot grow forever. A job is what a
+batch is doing; a habit is what a folder always wants.
+
+`QwUi::applyHabitFor(dir)` is called from `openList`, `openFolder` and `loadFile`, and returns
+immediately when the folder is the one already in effect (`_habitDir`), which is what lets row
+selection call it on every file without a habit chasing a change the user just made. A folder with
+no line changes nothing — copying another folder's paper would be worse than leaving it alone. It
+sets the three, relays the preview through `layout()` and `pointsChanged()` exactly like the setters
+do, and says what it did in the status line (and in `_habitNote`, which `openList` re-says after
+selecting a row has had its say — the same trick as `_jobNote`).
+
+`saveHabit()` is called at the end of `setPdfSize`, `setQuality` and `setDpi`, so a change *is* the
+teaching. The three are also written into the job file (which gained a `dpi` line), because a job
+resumed tomorrow should come back at the resolution its pages were scanned at too.
 
 ## Taking a save back
 

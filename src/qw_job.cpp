@@ -1,5 +1,6 @@
 // QuadWarp -- the job file: `page<TAB>path` lines, order preserved, plus where a removed page was.
 #include "qw_job.h"
+#include "qw_prefs.h"
 #include "qw_progress.h"
 
 #include <cstdlib>
@@ -49,6 +50,7 @@ bool qwJobSave(const QwJob& job) {
     out << "dir\t" << job.dir << '\n';
     out << "sheet\t" << job.sheet << '\n';
     out << "quality\t" << job.quality << '\n';
+    out << "dpi\t" << job.dpi << '\n';
     for (const auto& p : job.pages) out << "page\t" << p << '\n';
     for (const auto& r : job.removed) out << "gone\t" << r.first << '\t' << r.second << '\n';
     return (bool)out;
@@ -80,6 +82,9 @@ bool qwJobLoad(QwJob* out) {
             job.sheet = std::atoi(rest.c_str());
         } else if (key == "quality") {
             job.quality = std::atoi(rest.c_str());
+        } else if (key == "dpi") {
+            const int d = std::atoi(rest.c_str());
+            if (d == 150 || d == 200 || d == 300 || d == 400 || d == 600) job.dpi = d;
         } else if (key == "page") {
             if (!rest.empty()) job.pages.push_back(rest);
         } else if (key == "gone") {
@@ -94,4 +99,99 @@ bool qwJobLoad(QwJob* out) {
     job.valid = !job.pages.empty();
     *out = job;
     return job.valid;
+}
+
+// ---- the folder's habits: `dir<TAB>sheet<TAB>quality<TAB>dpi`, one line per folder ----
+//
+// Kept apart from job.txt on purpose. A job is a pile of pages with an order; a habit is a folder
+// saying what it always wants. The job file is one file for one folder at a time, the habits file
+// is one line each for as many folders as have ever been opened.
+
+std::string qwHabitPath() { return qwConfigDir() + "/habits.txt"; }
+
+namespace {
+
+const size_t kHabitMax = 240;   // a folder that has not been opened in years falls off the front
+
+struct HabitRow {
+    std::string dir;
+    int sheet = -1;
+    int quality = -1;
+    int dpi = 0;
+};
+
+std::vector<HabitRow> loadHabits() {
+    std::vector<HabitRow> rows;
+    std::ifstream in(pathFromUtf8(qwHabitPath()), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::vector<std::string> f;
+        size_t at = 0;
+        for (;;) {
+            const size_t tab = line.find('\t', at);
+            f.push_back(line.substr(at, tab == std::string::npos ? std::string::npos : tab - at));
+            if (tab == std::string::npos) break;
+            at = tab + 1;
+        }
+        if (f.size() < 4 || f[0].empty()) continue;
+        HabitRow r;
+        r.dir = f[0];
+        r.sheet = std::atoi(f[1].c_str());
+        r.quality = std::atoi(f[2].c_str());
+        r.dpi = std::atoi(f[3].c_str());
+        rows.push_back(r);
+    }
+    return rows;
+}
+
+bool saveHabits(const std::vector<HabitRow>& rows) {
+    std::error_code ec;
+    const fs::path target = pathFromUtf8(qwHabitPath());
+    if (!target.parent_path().empty()) fs::create_directories(target.parent_path(), ec);
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    for (const auto& r : rows)
+        out << r.dir << '\t' << r.sheet << '\t' << r.quality << '\t' << r.dpi << '\n';
+    return (bool)out;
+}
+
+}  // namespace
+
+bool qwHabitLoad(const std::string& dirUtf8, QwHabit* out) {
+    if (!out) return false;
+    *out = QwHabit();
+    if (dirUtf8.empty()) return false;
+    for (const auto& r : loadHabits()) {
+        if (r.dir != dirUtf8) continue;
+        out->sheet = r.sheet;
+        out->quality = r.quality;
+        out->dpi = r.dpi;
+        out->valid = true;
+        return true;
+    }
+    return false;
+}
+
+bool qwHabitSave(const std::string& dirUtf8, int sheet, int quality, int dpi) {
+    if (dirUtf8.empty()) return false;
+    std::vector<HabitRow> rows = loadHabits();
+    bool seen = false;
+    for (auto& r : rows) {
+        if (r.dir != dirUtf8) continue;
+        r.sheet = sheet;
+        r.quality = quality;
+        r.dpi = dpi;
+        seen = true;
+    }
+    if (!seen) {
+        HabitRow r;
+        r.dir = dirUtf8;
+        r.sheet = sheet;
+        r.quality = quality;
+        r.dpi = dpi;
+        rows.push_back(r);
+    }
+    if (rows.size() > kHabitMax) rows.erase(rows.begin(), rows.begin() + (long)(rows.size() - kHabitMax));
+    return saveHabits(rows);
 }

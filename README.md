@@ -57,6 +57,8 @@ Load a photo of a page, a screen, a business card or a receipt that was shot at 
 - **One TIFF for the pages**: ⌥⌘T (Alt+T on Windows and Linux) writes the page list as a multi-page TIFF with our own encoder — uncompressed, nothing re-encoded, DPI written
 - **Folders list in scan order**: `scan 2` before `scan 10`, `007` equals `7`, case does not decide — a 300-page batch arrives numbered 1 to 300
 - **The job survives the app**: the page order, the pages taken out and the sheet/quality settings are written next to the ledger as `job.txt`, and opening the same folder again continues exactly where you stopped
+- **A folder that remembers**: change the paper, quality or resolution in a folder and it keeps them — reopen it a month later and the toolbar is already there, with the status line saying "This folder keeps A4 · Balanced · 200 dpi"
+- **TIFF reads back too**: on Windows and Linux a `.tif` saved here opens here again (baseline TIFF, uncompressed or PackBits), so the format is not a one-way door
 - **Take a save back**: ⌥⌘R on macOS (Process ▸ Take the last save back), Alt+R on Windows and Linux — the file is moved aside, not deleted, and the page leaves the PDF list until you press it again
 - **Save As**: Ctrl+Shift+S on Windows (macOS already has a save panel in the result window) writes the same pixels under any name, folder or format — `.png .jpg .tif .bmp .pdf`, the last as a one-page PDF on the current sheet size
 - **The corners come back**: reopening an image it already saved puts the four corners (and edge bends) back where you left them; `I` re-detects, and a file that changed on disk is detected as usual
@@ -137,8 +139,8 @@ grayscale, a PNG with transparency keeps its alpha, and a `.tif` produces a `.ti
 
 | | macOS | Windows / Linux |
 | --- | --- | --- |
-| Read | PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, PSD, TGA† | PNG, JPEG, BMP, TGA, GIF, PSD, PNM, HDR |
-| Write | PNG, JPEG, TIFF, BMP, GIF, HEIC, WebP‡, PSD† | PNG, JPEG, BMP, TGA |
+| Read | PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, PSD, TGA† | PNG, JPEG, TIFF, BMP, TGA, GIF, PSD, PNM, HDR |
+| Write | PNG, JPEG, TIFF, BMP, GIF, HEIC, WebP‡, PSD† | PNG, JPEG, TIFF, BMP, TGA |
 
 † read only. ‡ WebP writing needs macOS 14 or newer. The list is not a promise guessed from
 the docs: on macOS it comes from `CGImageSourceCopyTypeIdentifiers` /

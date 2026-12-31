@@ -69,6 +69,13 @@ static void freshLedger() {
     fs::remove(fs::u8path(qwProgressFilePath()), ec);
 }
 
+// Folder habits are deliberately sticky, so a pass that asserts the app's defaults has to start
+// from a config dir where no folder has been taught anything yet.
+static void freshHabits() {
+    std::error_code ec;
+    fs::remove(fs::u8path(qwHabitPath()), ec);
+}
+
 // One full pass: load, four clicks, warp, check the exported name. `suffix` is the
 // expected export suffix in the active language.
 static void runPass(const char* sample, const char* label, const char* suffix) {
@@ -464,6 +471,7 @@ static void chromePass(const char* sample) {
 // that gets written is the cleaned one, and one PDF comes out with a page per result.
 static void exportPass(const char* sample) {
     freshLedger();
+    freshHabits();
     printf("\n-- cleanup and PDF --\n");
     QwUi ui;
     ui.resize(1240, 840);
@@ -984,6 +992,101 @@ static void tiffPass(const char* sample) {
 }
 
 // The job that survives closing the app: order, removals and the settings come back tomorrow.
+// Paper, quality and resolution follow the folder: set them once there and the next open brings
+// them back, while a different folder keeps its own.
+static void habitPass(const char* sample) {
+    printf("\n-- a folder's habits --\n");
+    freshLedger();
+    std::error_code ec;
+    fs::remove(fs::u8path(qwHabitPath()), ec);
+    const fs::path one = fs::u8path(scratchPath("qw_habit_one"));
+    const fs::path two = fs::u8path(scratchPath("qw_habit_two"));
+    fs::create_directories(one, ec);
+    fs::create_directories(two, ec);
+    const fs::path a = one / "p1.jpg", b = two / "q1.jpg";
+    fs::copy_file(fs::u8path(sample), a, fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(fs::u8path(sample), b, fs::copy_options::overwrite_existing, ec);
+    const std::string sa = a.u8string(), sb = b.u8string();
+    std::string e;
+
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.loadFile(sa.c_str(), e), "the first folder opens");
+        check(ui.pdfSize() != QW_PDF_A4 || ui.quality() != QW_QUAL_SMALL || ui.dpi() != 200,
+              "it starts from whatever the app had");
+        ui.setPdfSize(QW_PDF_A4);
+        ui.setQuality(QW_QUAL_SMALL);
+        ui.setDpi(200);
+        check(fs::exists(fs::u8path(qwHabitPath()), ec), "the three are written next to the ledger");
+    }
+
+    // Same folder, new session: the three come back without a trip to the menu.
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        ui.setPdfSize(QW_PDF_FIT);
+        ui.setQuality(QW_QUAL_HIGH);
+        ui.setDpi(600);
+        check(ui.loadFile(sa.c_str(), e), "the folder opens again");
+        check(ui.pdfSize() == QW_PDF_A4, "the paper comes back as A4");
+        check(ui.quality() == QW_QUAL_SMALL, "the quality comes back as it was left");
+        check(ui.dpi() == 200, "and the resolution too");
+        check(std::string(ui.status()).find("folder") != std::string::npos ||
+                  std::string(ui.status()).find("文件夹") != std::string::npos,
+              "the status line says where the three came from");
+
+        // Another folder is unaffected: habits are per folder, not global.
+        // A folder nobody has taught is left alone: no habit, no surprise change.
+        check(ui.loadFile(sb.c_str(), e), "a second folder opens");
+        check(ui.dpi() == 200 && ui.quality() == QW_QUAL_SMALL && ui.pdfSize() == QW_PDF_A4,
+              "a folder nobody has taught leaves the three as they are");
+
+        // Taught, it remembers its own, and the two do not leak into each other.
+        ui.setPdfSize(QW_PDF_FIT);
+        ui.setQuality(QW_QUAL_HIGH);
+        ui.setDpi(600);
+    }
+
+    // Coming back to either folder brings back that folder's own three.
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        check(ui.loadFile(sb.c_str(), e), "the second folder opens first");
+        check(ui.dpi() == 600 && ui.quality() == QW_QUAL_HIGH && ui.pdfSize() == QW_PDF_FIT,
+              "and now it comes back with its own three");
+        check(ui.loadFile(sa.c_str(), e), "then the first one again");
+        check(ui.pdfSize() == QW_PDF_A4 && ui.quality() == QW_QUAL_SMALL && ui.dpi() == 200,
+              "the first folder still keeps its own three");
+    }
+
+    // A batch opened from the same folder arrives with the folder's three as well.
+    {
+        QwUi ui;
+        ui.resize(1240, 840);
+        ui.setDpi(600);
+        ui.setQuality(QW_QUAL_HIGH);
+        ui.setPdfSize(QW_PDF_FIT);
+        const std::string s2 = (one / "p2.jpg").u8string();
+        fs::copy_file(fs::u8path(sample), fs::u8path(s2), fs::copy_options::overwrite_existing, ec);
+        check(ui.openList({sa, s2}, e), "the folder opens as a batch");
+        check(ui.dpi() == 200 && ui.quality() == QW_QUAL_SMALL && ui.pdfSize() == QW_PDF_A4,
+              "and the batch inherits the folder's three");
+        fs::remove(fs::u8path(s2), ec);
+    }
+
+    fs::remove(fs::u8path(sa), ec);
+    fs::remove(fs::u8path(sb), ec);
+    fs::remove(one, ec);
+    fs::remove(two, ec);
+    fs::remove(fs::u8path(qwHabitPath()), ec);
+    // the three are preferences as well as habits; the passes after this one want the defaults
+    qwPrefRemove("pdfsize");
+    qwPrefRemove("quality");
+    qwPrefRemove("dpi");
+    qwPrefFlush();
+}
+
 static void jobPass(const char* sample) {
     printf("\n-- continuing a job --\n");
     freshLedger();
@@ -1164,6 +1267,7 @@ int main(int argc, char** argv) {
     saveAsPass(sample);
     undoSavePass(sample);
     jobPass(sample);
+    habitPass(sample);
     tiffPass(sample);
     meshPass(sample);
 

@@ -305,10 +305,16 @@ private:
     int _lastSavedRow = -1;
     int _lastSavedPage = -1;
     void recomputeRowPages();
-    void writeJob();                // the page list, next to the ledger
+    void writeJob();
+    void applyHabitFor(const std::string& dirUtf8);   // pull a folder's paper/quality/dpi in
+    void saveHabit();                                // and put the current three back                // the page list, next to the ledger
     bool collectOutputPages(std::vector<Img>& out);   // what PDF and TIFF are built from
     std::string outputPathFor(const char* ext);       // <base>_scanned.<ext>, never overwriting
     std::string _jobNote;           // "Continued the job you left", re-said once the row is picked
+    // The folder's own paper/quality/dpi: applied when a folder is opened, written back whenever
+    // one of the three is changed. _habitDir empty means no folder has been opened yet.
+    std::string _habitDir;
+    std::string _habitNote;         // "This folder: A4 · Balanced · 300 dpi", said once per folder
     bool renderOut(Img& out, QwRefineResult& refined, std::string& err);
     void rememberCrop();            // the corners this file was left with, into the ledger
     std::vector<std::pair<int, std::string>> _removed;   // pages taken out of the PDF, with their place

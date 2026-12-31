@@ -22,6 +22,7 @@ cannot be verified without a Windows box, #5 is a decision rather than a task.
 | 11 | A scan job that survives closing the app | M | yes | **done, 1.9.0** |
 | 12 | Folders listed in the order they were scanned | S | yes | **done, 1.9.1** |
 | 13 | Multi-page TIFF output | M | yes | **done, 1.10.0** |
+| 14 | A folder that remembers its paper, quality and resolution | M | yes | **done, 1.11.0** |
 
 ## Definition of done, for every item
 
@@ -447,3 +448,27 @@ existing content stream, and a font decision taken separately from the recogniti
   (logical) and the text box in `render()` (physical) — which is the only place the two units meet
   in the same function, and the reason the divide is inside `measureText()` rather than at its call
   sites.
+
+## 14. A folder that remembers its paper, quality and resolution — done (1.11.0)
+
+**Why.** The job file already carried the sheet size and the quality preset, but only for a batch
+that had pages in it: open a folder of one page and nothing was remembered, and the resolution was
+never written down at all. What a folder wants is not really a property of a job — it is a property
+of the folder, and it should survive finishing the batch, clearing the job and opening the same
+folder a month later.
+
+**Shape.** A second small file, `habits.txt`, one line per folder (`dir<TAB>sheet<TAB>quality
+<TAB>dpi`, 240 folders at most), deliberately separate from `job.txt` so a clearing job does not
+clear the folder's settings. `QwUi::applyHabitFor(dir)` runs on `openList`, `openFolder` and
+`loadFile` and does nothing when the folder is the one already in effect, which is what makes it
+safe to call on every row selection. The three setters call `saveHabit()`, so teaching is a side
+effect of changing something, and `job.txt` gained a `dpi` line so the two documents agree.
+
+**Verify.** `qw_test` has twelve assertions on the file itself (a folder with no line, two folders
+kept apart, a re-teach replacing rather than appending, the empty path refused). `qw_ui_test` has
+the model side: change all three in a folder, reopen in a new session and they come back; a second
+folder is left alone until it is taught; alternating between the two keeps each its own; a batch in
+the same folder inherits them too; and the status line says where they came from.
+
+**Done.** 1.11.0. Version bumped, `QuadWarp.app` and the dmg rebuilt, both test binaries green on
+macOS (290 assertions in `qw_ui_test`) and under Wine on the Linux box, Windows CI green.

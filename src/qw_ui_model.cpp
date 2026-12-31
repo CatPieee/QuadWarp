@@ -284,6 +284,7 @@ bool QwUi::loadFile(const char* pathUtf8, std::string& err) {
     fs::path p = pathFromUtf8(pathUtf8);
     std::string base = pathToUtf8(p.stem());
     setImage(std::move(img), base.empty() ? T("image") : base, pathUtf8);
+    applyHabitFor(pathToUtf8(p.parent_path()));   // a lone file belongs to its folder too
     return true;
 }
 
@@ -362,10 +363,15 @@ bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     // disk. A single image, or a folder with no job, starts from nothing as before.
     _results.clear();
     _removed.clear();
+    const std::string dir = pathToUtf8(pathFromUtf8(paths[0]).parent_path());
     if (paths.size() > 1) {
-        const std::string dir = pathToUtf8(pathFromUtf8(paths[0]).parent_path());
         std::string jobErr;
         continueJob(dir, jobErr);   // nothing to continue is not an error here
+        // the folder's own paper/quality/dpi, written after the job because it is the fresher of
+        // the two: it is rewritten on every change, the job only when the page list moves
+        applyHabitFor(dir);
+    } else {
+        applyHabitFor(dir);
     }
     // Whatever was finished earlier comes back ticked: the record outlives the session.
     _listDone.assign(paths.size(), 0);
@@ -383,13 +389,16 @@ bool QwUi::openList(const std::vector<std::string>& paths, std::string& err) {
     layout();
     const bool ok = selectIndex(firstOpen, err);
     if (ok && !_jobNote.empty()) setStatus(_jobNote.c_str());
+    else if (ok && !_habitNote.empty()) setStatus(_habitNote.c_str());
     _jobNote.clear();
+    _habitNote.clear();
     return ok;
 }
 
 bool QwUi::openFolder(const std::string& dirUtf8, std::string& err) {
     namespace fs = std::filesystem;
     std::error_code ec;
+    applyHabitFor(dirUtf8);
     fs::path dir = pathFromUtf8(dirUtf8);
     std::vector<std::string> found;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -583,6 +592,7 @@ void QwUi::setPdfSize(int size) {
     qwPrefSetInt("pdfsize", _pdfSize);
     qwPrefFlush();
     writeJob();
+    saveHabit();
     setStatus(_pdfSize == QW_PDF_FIT ? T("PDF page: the size of the scan")
                                      : std::string(T("PDF page: ")) + T(qwPdfSizeLabel(_pdfSize)));
 }
@@ -609,6 +619,7 @@ void QwUi::setQuality(int quality) {
     qwPrefSetInt("quality", _quality);
     qwPrefFlush();
     writeJob();
+    saveHabit();
     setStatus(std::string(T("Quality: ")) + T(qwQualityLabel(_quality)));
 }
 
@@ -625,6 +636,7 @@ void QwUi::setDpi(int dpi) {
     _dpi = dpi;
     qwPrefSetInt("dpi", _dpi);
     qwPrefFlush();
+    saveHabit();
     setStatus(_dpi == 300 ? T("Scan resolution: 300 dpi") : T("Scan resolution changed"));
 }
 
@@ -912,6 +924,7 @@ void QwUi::writeJob() {
     QwJob job;
     job.sheet = _pdfSize;
     job.quality = _quality;
+    job.dpi = _dpi;
     const std::string src = !_list.empty() && _listSel >= 0 && _listSel < (int)_list.size()
                                 ? _list[(size_t)_listSel]
                                 : (_list.empty() ? _path : _list[0]);
@@ -921,6 +934,44 @@ void QwUi::writeJob() {
     // One page is a session, not a job; and a job with no pages is the same as none.
     if (_list.size() > 1 && !job.pages.empty()) qwJobSave(job);
     else qwJobClear();
+}
+
+// Paper, quality and resolution belong to the folder: somebody who scanned A4 minutes in a
+// folder last week wants A4 again this week, not the app's default. Applying twice to the same
+// folder does nothing, so opening row after row never undoes a change made in between.
+void QwUi::applyHabitFor(const std::string& dirUtf8) {
+    if (dirUtf8.empty() || dirUtf8 == _habitDir) return;
+    _habitDir = dirUtf8;
+    QwHabit h;
+    if (!qwHabitLoad(dirUtf8, &h)) return;
+    bool changed = false;
+    if (h.sheet >= 0 && h.sheet < QW_PDF_SIZE_COUNT && h.sheet != _pdfSize) {
+        _pdfSize = h.sheet;
+        changed = true;
+    }
+    if (h.quality >= 0 && h.quality < QW_QUAL_COUNT && h.quality != _quality) {
+        _quality = h.quality;
+        changed = true;
+    }
+    if ((h.dpi == 150 || h.dpi == 200 || h.dpi == 300 || h.dpi == 400 || h.dpi == 600) &&
+        h.dpi != _dpi) {
+        _dpi = h.dpi;
+        changed = true;
+    }
+    layout();                       // the buttons carry the mode, so they may change width
+    if (_pts.size() == 4) pointsChanged();   // a new quality goes through the same cleanup
+    _dirty = true;
+    if (!changed) return;
+    char msg[256];
+    snprintf(msg, sizeof msg, T("This folder keeps %s · %s · %d dpi"),
+             T(qwPdfSizeLabel(_pdfSize)), T(qwQualityLabel(_quality)), _dpi);
+    _habitNote = msg;
+    setStatus(msg);          // said as it happens too, not only when a list opens
+}
+
+void QwUi::saveHabit() {
+    if (_habitDir.empty()) return;
+    qwHabitSave(_habitDir, _pdfSize, _quality, _dpi);
 }
 
 bool QwUi::hasJobFor(const std::string& dirUtf8) const {
@@ -958,6 +1009,8 @@ bool QwUi::continueJob(const std::string& dirUtf8, std::string& err) {
     }
     if (job.sheet >= 0 && job.sheet < QW_PDF_SIZE_COUNT) _pdfSize = job.sheet;
     if (job.quality >= 0 && job.quality < QW_QUAL_COUNT) _quality = job.quality;
+    if (job.dpi == 150 || job.dpi == 200 || job.dpi == 300 || job.dpi == 400 || job.dpi == 600)
+        _dpi = job.dpi;
     recomputeRowPages();
     _dirty = true;
     char msg[256];

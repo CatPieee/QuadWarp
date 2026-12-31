@@ -89,6 +89,8 @@ Windows 和 Linux 用工具栏最右边的按钮（`EN` / `中文`）。默认�
 - **整批存成一个 TIFF**：macOS `⌥⌘T`、Windows / Linux `Alt+T`，用自研编码器写多页 TIFF——不压缩、不二次编码、带 DPI
 - **文件夹按扫描的顺序排**：`scan 2` 排在 `scan 10` 前面，`007` 与 `7` 是同一个号，大小写不参与比较——300 页的批次直接就是 1 到 300 的顺序
 - **关掉软件也能接着排**：页顺序、被拿掉的页及其原位置、纸张与质量档都会写进台账目录的 `job.txt`，下次打开同一个文件夹，清单原样回来
+- **文件夹会记住**：在某个文件夹里改过纸张、质量或分辨率，它就记住了——一个月后再打开，工具栏已经是那三样，状态栏写着「这个文件夹用 A4 · 均衡 · 200 dpi」
+- **TIFF 也能读回来**：Windows / Linux 上这里存的 `.tif`，这里还能再打开（baseline TIFF，不压缩或 PackBits），格式不再是单向门
 - **收回上一次保存**：macOS 按 `⌥⌘R`（Process ▸ 收回上一次保存），Windows / Linux 按 `Alt+R`——结果文件只是改名挪开、不删，这一页也从 PDF 清单里退出，再按一次原样放回
 - **另存为**：Windows 上按 `Ctrl+Shift+S`（macOS 的结果窗口本来就是保存面板），同样的像素换个名字、换个文件夹、换个格式存——`.png .jpg .tif .bmp .pdf`，`.pdf` 按当前的纸张尺寸出一张单页 PDF
 - **四角会记住**：已经存过的图再打开，四角（连同弯过的边）回到上次的位置，状态栏写着「沿用上次的四角（按 I 重新识别）」；按 `I` 重新识别，文件在磁盘上改过就当没存过、照常识别
@@ -123,8 +125,8 @@ Windows 和 Linux 用工具栏最右边的按钮（`EN` / `中文`）。默认�
 
 | | macOS | Windows / Linux |
 | --- | --- | --- |
-| 导入 | PNG、JPEG、TIFF、BMP、GIF、WebP、HEIC、PSD、TGA† | PNG、JPEG、BMP、TGA、GIF、PSD、PNM、HDR |
-| 导出 | PNG、JPEG、TIFF、BMP、GIF、HEIC、WebP‡、PSD† | PNG、JPEG、BMP、TGA |
+| 导入 | PNG、JPEG、TIFF、BMP、GIF、WebP、HEIC、PSD、TGA† | PNG、JPEG、TIFF、BMP、TGA、GIF、PSD、PNM、HDR |
+| 导出 | PNG、JPEG、TIFF、BMP、GIF、HEIC、WebP‡、PSD† | PNG、JPEG、TIFF、BMP、TGA |
 
 † 只能读。‡ WebP 写入要 macOS 14 及以上。macOS 的能力表不是照文档猜的，运行时直接问 `CGImageSourceCopyTypeIdentifiers` / `CGImageDestinationCopyTypeIdentifiers`，所以跟这台机器实际能做什么一致。
 

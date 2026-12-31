@@ -130,6 +130,9 @@ const Entry kTable[] = {
     {"Continued the job you left (%d pages, %d gone)", "接着上次的活儿（%d 页，%d 页已不在）"},
     {"Nothing is left of the job you started", "上次那批活儿的结果都已经不在了"},
     {"The job belongs to another folder", "上次那批活儿不是这个文件夹的"},
+    // "This folder keeps A4 · Balanced · 300 dpi" -- the folder's own habit, said once when it
+    // differs from what the app had
+    {"This folder keeps %s · %s · %d dpi", "这个文件夹用 %s · %s · %d dpi"},
     {"There is no job to continue", "没有可以接着做的活儿"},
     {"Nothing to put in a TIFF yet", "还没有可以放进 TIFF 的页"},
     {"Saved %s (%d pages, %d dpi, TIFF)", "已保存 %s（%d 页，%d dpi，TIFF）"},

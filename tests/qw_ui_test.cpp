@@ -17,6 +17,7 @@
 #include "qw_core.h"
 #include "qw_io.h"
 #include "qw_job.h"
+#include "qw_tiff.h"
 #include "qw_i18n.h"
 #include "qw_prefs.h"
 #include "qw_snap.h"
@@ -985,7 +986,14 @@ static void tiffPass(const char* sample) {
     const std::string oneBytes = readAllBytes(one);
     check(pageCount(oneBytes) == 1, "one page, and it is really a TIFF");
     Img backOne = loadImageFile(one.c_str());
-    check(backOne.ok() && backOne.w == 1787, "which reads back at the width of the page");
+    // the width of the page, not of a thumbnail: compare against the page in the multi-page file
+    // rather than a literal, because the warped width is allowed to round a pixel differently
+    // between compilers (it did, on the macOS CI runner)
+    Img pageOne;
+    int pagesOne = 0;
+    const bool pageOk = qwReadTiffPage(tif.c_str(), 0, pageOne, &pagesOne);
+    check(backOne.ok() && pageOk && backOne.w == pageOne.w && pageOne.w > 200,
+          "which reads back at the width of the page");
 
     for (const auto& p : {r1, r2, tif, tif2, one, a.u8string(), b.u8string()}) fs::remove(fs::u8path(p), ec);
     fs::remove(dir, ec);

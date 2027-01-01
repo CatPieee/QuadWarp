@@ -1,9 +1,9 @@
 name: build
 
+# Off by default as of 2027-01-01: a push to main no longer starts a run on three runners.
+# The build itself is unchanged and still there — start it by hand from the Actions page
+# (or `gh workflow run build`) when a platform check is actually wanted.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 jobs:

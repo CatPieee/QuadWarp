@@ -578,6 +578,13 @@ reverse: every pass works on `examples/before.jpg`, and now that a save records 
 that bent an edge would hand its bend to the next pass's "detection leaves the edges straight"
 assertion. One pass, one empty ledger.
 
+GitHub Actions is no longer part of the loop: since 2027-01-01 `.github/workflows/build.yml` only
+runs on `workflow_dispatch`, so a push to `main` starts nothing. The three-platform job is still
+there and unchanged — start it by hand when a platform check is actually wanted — but the tests
+that matter are the two binaries above, run where the code is being written, and the Windows side
+is covered locally with MinGW plus Wine. `release.yml` still fires on a `v*` tag, which is the one
+automation worth keeping: it is what hands out the dmg and the zips.
+
 ## Debug switches
 
 | Environment variable | Effect |
